@@ -1,0 +1,4 @@
+# A ZIP from GitHub has to run too: cmd.exe wants CRLF, bash LF.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.sh  text eol=lf

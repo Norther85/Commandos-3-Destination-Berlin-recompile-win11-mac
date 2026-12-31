@@ -1,0 +1,24 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Commandos 3: Destination Berlin",
+  "system": "PC (Windows)",
+  "type": "recomp",
+  "original": [
+    {
+      "revision": "GOG 1.42 hotfix2 (25143)",
+      "serial": "1207662223",
+      "sha1": "0b7e2ef55e47aa921a58d524a4a334a983083563"
+    }
+  ],
+  "status": "exploring",
+  "targets": ["Windows"],
+  "toolchain": "Pcrecomp",
+  "approach": "Static x86-to-C recompilation of the game's exe, with a native host",
+  "maintainers": [
+    {
+      "name": "Norther85",
+      "link": "https://github.com/Norther85"
+    }
+  ],
+  "notes": "Commandos 3 as a native program for Windows 11, made on your own computer from your own GOG copy; no game files are included. Early: menus and first missions run, also in wide pictures, and two copies on one PC play a network match by script. Planned: network games between two computers, and a version for Macs with Apple silicon."
+}
