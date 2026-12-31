@@ -11,6 +11,12 @@ played to its end yet.** Its sister project,
 > The recompiled C is generated on your machine from your copy and stays there: it is
 > gitignored, like the game itself.
 
+![The harbour in 1920x1080, on a Mac](docs/screenshots/harbour.jpg)
+
+<img src="docs/screenshots/network-stalingrad.jpg" width="49%" alt="A network match in Stalingrad in 1920x1080, on a Mac"> <img src="docs/screenshots/railway-crossing.jpg" width="49%" alt="The railway crossing in 1920x1080, on a Mac">
+
+*The Mac version on an M4, in 1920x1080: the harbour, a network match in Stalingrad and the railway crossing, taken during the test runs.*
+
 ## What works
 
 "By script" is a hidden test run, its pictures looked at and its sound measured.
