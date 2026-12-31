@@ -21,9 +21,15 @@
  * stored at half its height (the file's flag, or the game's when it opens it):
  * "interlaced" doubles both heights and fills every second line of the game's
  * buffer, "doubled" doubles the second height only and leaves the rest to the
- * game. And BinkCopyToBuffer does not clip at the height it is given.
+ * game.
+ *
+ * Read in the code of Commandos 3's DLL (1.x): BinkCopyToBuffer never clips at the
+ * height it is given, it needs it only to turn a picture over (a negative pitch);
+ * from the last frame BinkNextFrame goes on with the first; BinkSetFrameRate's rate
+ * is the next movie's, once, and only if that is opened with 0x1000.
  */
 #define _GNU_SOURCE
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +41,7 @@
 #define BINKFILEHANDLE 0x00800000u
 #define BINK2XH        0x10000000u                       /* half the height: doubled, */
 #define BINK2XHI       0x20000000u                       /* interlaced */
+#define BINKFRAMERATE  0x00001000u                       /* play it at BinkSetFrameRate's rate */
 
 int hle_bink_version;
 
@@ -58,6 +65,14 @@ static void k_DDSurfaceType(void) {
     if (!hle_dd_surface_pixels(A32(0), &px, &w, &h, &pitch, &bpp)) RET(0xFFFFFFFFu, 1);
     RET(bpp == 16 ? 10u /* 565 */ : bpp == 32 ? 3u /* 32 */ : bpp == 24 ? 1u : 0u, 1);
 }
+/* BinkDX8SurfaceType(surface): the same of a Direct3D 8 surface, by its D3DFORMAT */
+static void k_DX8SurfaceType(void) {
+    static const uint8_t t[] = { 1, 5, 3, 10, 9, 8, 7 };   /* from 20: 24 bits, 32 with alpha, 32, 565, 555, 5551, 4444 */
+    uint32_t f = hle_d3d8_format(A32(0));
+    RET(f >= 20 && f < 20 + sizeof t ? t[f - 20] : f == 30 ? 7u : 0xFFFFFFFFu, 1);
+}
+static uint32_t g_next_rate, g_next_div;                 /* the next movie's; 0: its own */
+static void k_SetFrameRate(void) { g_next_rate = A32(0), g_next_div = A32(1) ? A32(1) : 1; RETV(2); }
 
 #ifdef __EMSCRIPTEN__
 /* In a browser the page plays the movie (web/movies.js: transcoded once by
@@ -236,6 +251,7 @@ const win32hle_shim win32hle_bink[] = {
     { "_BinkGoto@12", k_Goto }, { "_BinkPause@8", k_Pause }, { "_BinkSetVolume@8", k_SetVolume },
     { "_BinkGetError@0", k_GetError }, { "_BinkSetSoundSystem@8", k_SetSoundSystem },
     { "_BinkOpenDirectSound@4", k_OpenDirectSound }, { "_BinkDDSurfaceType@4", k_DDSurfaceType },
+    { "_BinkDX8SurfaceType@4", k_DX8SurfaceType }, { "_BinkSetFrameRate@8", k_SetFrameRate },
     { 0, 0 } };
 #elif !defined(HLE_WITH_FFMPEG)
 /* No decoder: the movie "plays" without a picture. BinkOpen reads the
@@ -320,6 +336,7 @@ const win32hle_shim win32hle_bink[] = {
     { "_BinkGoto@12", k_Goto }, { "_BinkPause@8", k_Pause }, { "_BinkSetVolume@8", k_SetVolume },
     { "_BinkGetError@0", k_GetError }, { "_BinkSetSoundSystem@8", k_SetSoundSystem },
     { "_BinkOpenDirectSound@4", k_OpenDirectSound }, { "_BinkDDSurfaceType@4", k_DDSurfaceType },
+    { "_BinkDX8SurfaceType@4", k_DX8SurfaceType }, { "_BinkSetFrameRate@8", k_SetFrameRate },
     { 0, 0 } };
 #else
 #include <libavformat/avformat.h>
@@ -436,6 +453,10 @@ static void k_Open(void) {                               /* (name or handle, fla
     b->as = av_find_best_stream(b->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
     if (b->vs < 0) { g_error = "no video in the movie"; close_bink(b); RET(0, 2); }
     AVStream *v = b->fmt->streams[b->vs];
+    b->FrameRate = (uint32_t)v->avg_frame_rate.num, b->FrameRateDiv = (uint32_t)(v->avg_frame_rate.den ? v->avg_frame_rate.den : 1);
+    if (!b->FrameRate) b->FrameRate = 15, b->FrameRateDiv = 1;
+    uint32_t file_rate = b->FrameRate, file_div = b->FrameRateDiv;
+    if (flags & BINKFRAMERATE && g_next_rate) b->FrameRate = g_next_rate, b->FrameRateDiv = g_next_div, g_next_rate = 0;
     const AVCodec *vc = avcodec_find_decoder(v->codecpar->codec_id);
     b->vdec = avcodec_alloc_context3(vc);
     avcodec_parameters_to_context(b->vdec, v->codecpar);
@@ -453,14 +474,16 @@ static void k_Open(void) {                               /* (name or handle, fla
             AVChannelLayout out = ch == 2 ? (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO : (AVChannelLayout)AV_CHANNEL_LAYOUT_MONO;
             swr_alloc_set_opts2(&b->swr, &out, AV_SAMPLE_FMT_S16, b->adec->sample_rate, &b->adec->ch_layout,
                                 b->adec->sample_fmt, b->adec->sample_rate, 0, NULL);
-            if (b->swr && swr_init(b->swr) == 0) b->stream = hle_audio_stream_open(b->adec->sample_rate, ch);
+            /* A movie played at another rate takes its sound along: faster and higher, or slower and
+             * deeper, as Bink itself does (binkw32 1.5s, 0x30012DC3). At its own speed it would end
+             * before the pictures, or, since it is read with them, run dry again and again. */
+            int rate = (int)lrint((double)b->adec->sample_rate * b->FrameRate * file_div / ((double)file_rate * b->FrameRateDiv));
+            if (b->swr && swr_init(b->swr) == 0) b->stream = hle_audio_stream_open(rate, ch);
         }
     }
     b->frame = av_frame_alloc(), b->aframe = av_frame_alloc(), b->pkt = av_packet_alloc();
     b->Width = (uint32_t)v->codecpar->width, b->Height = (uint32_t)v->codecpar->height;
     b->Frames = v->nb_frames > 0 ? (uint32_t)v->nb_frames : (uint32_t)v->duration;
-    b->FrameRate = (uint32_t)v->avg_frame_rate.num, b->FrameRateDiv = (uint32_t)(v->avg_frame_rate.den ? v->avg_frame_rate.den : 1);
-    if (!b->FrameRate) b->FrameRate = 15, b->FrameRateDiv = 1;
     b->FrameNum = 1, b->LastFrameNum = 0;
     if (hle_bink_version == 8) {
         if (v->codecpar->extradata_size >= 4) memcpy(&b->BinkType, v->codecpar->extradata, 4);   /* the file's flags */
@@ -501,9 +524,20 @@ static void k_GetSummary(void) {
     }
     RETV(2);
 }
+/* Not a seek by bytes: that leaves the demuxer at the packet it was. */
+static void to_first(bink_t *b) {
+    av_seek_frame(b->fmt, b->vs, 0, AVSEEK_FLAG_BACKWARD);
+    avcodec_flush_buffers(b->vdec);
+    if (b->adec) avcodec_flush_buffers(b->adec);
+    b->done = 0, b->FrameNum = 1;
+}
 static void k_NextFrame(void) {
     bink_t *b = (bink_t *)APTR(0);
     if (b->FrameNum < b->Frames) b->FrameNum++;
+    else {                                               /* round again, the clock going on */
+        b->start_ms += (uint32_t)((uint64_t)b->Frames * 1000u * b->FrameRateDiv / b->FrameRate);
+        to_first(b);
+    }
     publish(b);
     RETV(1);
 }
@@ -534,9 +568,7 @@ static void k_SetVolume(void) {                          /* (bink, volume) 32768
 static void k_Goto(void) {                               /* (bink, frame, flags): back to the start, then forward */
     bink_t *b = (bink_t *)APTR(0);
     uint32_t to = A32(1) ? A32(1) : 1;
-    av_seek_frame(b->fmt, b->vs, 0, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_BYTE);
-    avcodec_flush_buffers(b->vdec);
-    b->done = 0, b->FrameNum = 1;
+    to_first(b);
     while (b->FrameNum < to && decode_frame(b)) b->FrameNum++;
     publish(b);
     b->start_ms = hle_ticks_ms() - (uint32_t)((uint64_t)(b->FrameNum - 1) * 1000u * b->FrameRateDiv / b->FrameRate);
@@ -552,11 +584,9 @@ static void k_CopyToBuffer(void) {
     AVFrame *f = b->frame;
     if (!b->have_frame || !dst || f->format != AV_PIX_FMT_YUV420P) RET(0, 7);
     int w = f->width, h = f->height;
-    if (hle_bink_version == 8) {
-        if ((b->OpenFlags | A32(6)) & BINK2XHI) pitch *= 2;
-        dh = dy + h;
-    }
-    for (int y = 0; y < h && dy + y < dh; y++) {
+    if (hle_bink_version == 8 && (b->OpenFlags | A32(6)) & BINK2XHI) pitch *= 2;
+    if (pitch < 0) dst -= (ptrdiff_t)(dh - dy - 1) * pitch, dy = 0;
+    for (int y = 0; y < h; y++) {
         const uint8_t *Y = f->data[0] + y * f->linesize[0], *U = f->data[1] + (y / 2) * f->linesize[1], *V = f->data[2] + (y / 2) * f->linesize[2];
         uint8_t *row = dst + (size_t)(dy + y) * (size_t)pitch;
         for (int x = 0; x < w; x++) {
@@ -638,5 +668,6 @@ const win32hle_shim win32hle_bink[] = {
     { "_BinkGoto@12", k_Goto }, { "_BinkPause@8", k_Pause }, { "_BinkSetVolume@8", k_SetVolume },
     { "_BinkGetError@0", k_GetError }, { "_BinkSetSoundSystem@8", k_SetSoundSystem },
     { "_BinkOpenDirectSound@4", k_OpenDirectSound }, { "_BinkDDSurfaceType@4", k_DDSurfaceType },
+    { "_BinkDX8SurfaceType@4", k_DX8SurfaceType }, { "_BinkSetFrameRate@8", k_SetFrameRate },
     { 0, 0 } };
 #endif

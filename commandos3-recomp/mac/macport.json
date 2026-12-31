@@ -1,0 +1,41 @@
+{
+  "game": "game",
+  "cd": null,
+  "smoke": {
+    "seconds": 32,
+    "shots": [
+      3,
+      8,
+      17,
+      31
+    ],
+    "input": [
+      "--key",
+      "4",
+      "esc",
+      "--key",
+      "6",
+      "esc",
+      "--click",
+      "9",
+      "400",
+      "290",
+      "--click",
+      "12",
+      "400",
+      "290",
+      "--click",
+      "14",
+      "400",
+      "244",
+      "--click",
+      "16",
+      "400",
+      "554",
+      "--key",
+      "24",
+      "esc"
+    ],
+    "why": "A first start: the start films, each ended with Esc, the main menu, Single Player, the campaigns, the tutorial's briefing, and into the mission."
+  }
+}

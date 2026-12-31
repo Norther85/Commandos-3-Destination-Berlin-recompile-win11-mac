@@ -3,7 +3,8 @@
 ## State (2026-12-31)
 
 All checked by script, hidden and silent (`tools/one.sh`), by looking at the pictures. **The user has played by hand on
-2026-12-31 (tutorial, Stalingrad 1, Central Europe 1, 1920x1080, full screen) and found the last round all good.**
+2026-12-31 (tutorial, Stalingrad 1, Central Europe 1, 1920x1080, full screen) and found the last round all good.** That is the Windows
+version. The Mac's was made the same day and checked by script only: `docs/mac.md`.
 
 | What | State |
 |---|---|
@@ -17,19 +18,19 @@ All checked by script, hidden and silent (`tools/one.sh`), by looking at the pic
 | Sound | by the user, by hand: good |
 | A visible window, full screen, mouse by hand | by the user: good |
 | Keys | the game has F1 to F7, F9 (map) and F11 (camera) itself, so ours are Ctrl+F9 (colour), Ctrl+F10 (menu), Ctrl+F11 or Alt+Enter (full screen), Ctrl+F12 (scaling) since 2026-12-31. By script in four missions (`tools/keys.sh`): with Ctrl nothing comes to the game, F9 alone opens and closes the map. **Our own side of them not pressed yet** in a real window |
-| Network game | two games on one PC, deathmatch in Stalingrad, by script: "Multiplayer" below. Not tried: two PCs, a Mac |
+| Network game | two games on one PC, deathmatch in Stalingrad, by script: "Multiplayer" below. Also with the Mac, both ways (`docs/mac.md`). Not tried: two computers |
 | `build.ps1` | not run |
-| Mac | nothing yet; the plan: `docs/mac.md` |
+| Mac | made; all of the above by script, nothing by hand yet: `docs/mac.md` |
 
 Way through the menus by script: Esc twice (two movies), Single Player 400 290, Select Campaign 400 290, then Down for each campaign,
 Enter, Enter, briefing, Enter. A click on the campaign list always takes the first line, in the original code too.
 
 ## Next steps
 
-1. **The Mac: `docs/mac.md`.** Multiplayer with a second PC, by hand.
-2. Longer matches, the other kinds of match and maps, three and more players.
-3. `build.ps1`: check, build, install, restore.
-4. The Mac: it needs a Direct3D 8 on Metal, which no project has (below, "The Mac").
+1. **The Mac by hand**: the list at the end of `docs/mac.md`. Then a network game between the Mac and a PC, either of them as the host.
+2. The PC: build once with the Mac's changes, "For the PC" below.
+3. Longer matches, the other kinds of match and maps, three and more players.
+4. `build.ps1`: check, build, install, restore.
 5. Wide picture, left over: portraits and the lists of weapons and things not seen open; the yellow lines in TV (below).
 
 ## Multiplayer (2026-12-31)
@@ -39,9 +40,10 @@ Enter, Enter, briefing, Enter. A click on the campaign list always takes the fir
   game came into the list late (the menu does not call `Open`). Whether the original does the same is not checked.
 - With two network adapters both players have to choose the same network's address (here the PC also has 172.29.48.1).
 - Lockstep, one turn a picture. A turn's messages travel packed (kind 0x31, zlib); `--net` shows them as they go out, and `Open` and `EnumSessions`.
-- The game's own check of the missions is there as in Commandos 2 and switched off: `USAR_COMPROBACION_CRC`, the byte at `[0x00C250D0]+0xA0`.
+- The game's own check of the missions is there as in Commandos 2, and here it is on: `USAR_COMPROBACION_CRC`, the byte at `[0x00C250D0]+0xA0`,
+  is 1 in the `COMM3.CFG` a first start writes, and in the user's.
   Sum of a turn: 0x004D8640 (lists `[0x00E47AB0]+0x54C` and `+0x1EC`: where everybody is), sent by 0x004D6C80 as `SEND_CRC` (0x24: turn +1,
-  sum +5, 0 at +9), compared at 0x004D42B7. `--check` switches it on for the time of a turn and says in the log how many turns were the same.
+  sum +5, 0 at +9), compared at 0x004D42B7. `--check` makes sure of it for the time of a turn and says in the log how many turns were the same.
 - A number key selects a man, a **left** click sends him. A test's right click does not.
 - The bar with the points at the top ends at 800 pixels in a wide picture. Only looks.
 
@@ -58,10 +60,16 @@ Our side at 1920x1080, the original code (`--native`, Microsoft's DirectPlay) at
 
 - **Commandos 3 uses `IDirectPlay4`, with 16-bit names, not `IDirectPlay4A` as Commandos 2.** Our DirectPlay gave it 8-bit ones: names were "D"
   or "T" in the lobby, and the game read past the end of the session's name. Fixed in the toolkit: `dp4_wide` in `dp4.c`, `dp4com.c`, and
-  `dp4hle.c` for the Mac (**not compiled yet**). To take to the other projects.
+  `dp4hle.c` for the Mac. To take to the other projects.
 - Before that fix one of two matches with the original as host broke at START: the player said "Server finished the game".
   Not seen since: eight matches since, all started. That the names were the reason is likely, not proven.
-- Not tried: two PCs, a Mac, by hand, a whole match, other maps and kinds, three and more players, chat, a player leaving.
+- **The `[check]` line of one log alone proves little.** A host hears each of its own sums twice, a player once, and both count them: after the other
+  game had crashed, a host went on to "500 turns the same". Whoever wants to know compares the `[sum] own` lines of both logs (with `--net`), or, for
+  the original code, counts only turns with more sums than the own ones; `tools/mac_drive.py --pair` does both. In the matches with
+  the original code above the sums did come from both sides: the changed bit was found.
+- The settings in the test saves (`COMM3.CFG`) have the game's check on.
+- With the Mac: the tables in `docs/mac.md`. Not tried: two computers, by hand, a whole match, other maps and kinds, three and more players, chat,
+  a player leaving.
 
 ## What already exists
 
@@ -98,7 +106,21 @@ Found by their machine code with the addresses left open; the first seven and th
 ## Toolkit
 
 `pcrecomp/` is Settlers 3's copy (taken 2026-12-31): Commandos 2's with a larger DirectPlay 4 and changes in `native32` and the
-presenter, compared by folder. Local fixes: none yet.
+presenter, compared by folder.
+
+**Local fixes**, to take to the other projects and upstream. All but the first are for the Mac only and change nothing on Windows:
+
+- `runtime/dplay4`: 16-bit names, `IDirectPlay4` ("Multiplayer" above).
+- `win32hle/d3d8.c`, new: Direct3D 8 for a game without shaders. `d3d_metal.m` and `d3d_gpu.h` are Dungeon Siege's, with `BLENDOP`, 16-bit depth, A8
+  textures, and big textures sent ahead of the picture; `d3d_raster.c` knows A8 and `BLENDOP`; `ddraw.c`: `hle_dd_show`, `hle_dd_set_mode`.
+- `win32hle/pe_loader.c`: a section's last page is loaded whole, as Windows does. **Every Mac port needs it.**
+- `win32hle/apphost.c`: `.modules`, the game's own DLLs lifted with it; `msvcrt.c`, new, has the 15 functions of MSVCRT that Vorbis wants.
+- `win32hle/apphost.c`, `screen.c`: `.game_keys`, plain F9 to F12 for the game. A window driven by `--control` leaves the real mouse alone, neither
+  held nor moved nor listened to (`hle_screen_tested`; `hle_screen_pointer` then answers 0 until the first `point`); `mhold`, `mdrop`.
+- `win32hle/bink.c`: `BinkSetFrameRate`, with the sound at the forced rate as in the original; `BinkDX8SurfaceType`; after the last picture `BinkNextFrame` goes
+  on with the first; a negative pitch.
+- `win32hle/kernel32.c`, `user32.c`, `wsock32.c`: `OutputDebugStringW`, `DisableThreadLibraryCalls`, `MessageBoxW`, WS2_32 by number.
+- `tools/macport/census.py`: imports by number, MSVCRT's variables; `cmake/pcrecomp_hle.cmake`: `d3d_metal.m`; `docs/MACOS.md`.
 
 ### Found while lifting (2026-12-31)
 
@@ -209,11 +231,39 @@ The menus stay 800x600 and are scaled. The orders box and the counter keep their
 `cd/com3dinput10390.zip` holds one `dinput.dll` (2020), by its debug path `dinputto8`: it turns DirectInput 1 to 7 into DirectInput 8. Not
 run. Not needed so far: `native32/dinput32.c` stands between the game and Windows' DirectInput. If the mouse fails, this is a hint where.
 
+## The game's files (found on the Mac, 2026-12-31)
+
+- **Films** are `Data/Wofip/*.bik`. The player: 0x009D0380 and 0x009D0390 open, 0x009D04D0 one step, 0x009D0520 one picture. It always calls
+  `BinkSetFrameRate(25, 1)`: `Pyro.bik`, made for 30 a second, runs 8 s and not 6.67, its sound slower and deeper, in the original too (binkw32.dll
+  1.5s, 0x30012DC3 to 0x30012E27).
+- `Main_Release.bik` is the film after the last mission (0x004C6BC6), over `M_FondoMenu.bik`. The scenes that open a campaign are the game's own engine.
+- The film player takes the DirectSound object from `[0x00C25100]+4` without asking (0x009D03FA): **with no sound device at all the original crashes at the
+  first film.**
+- **Music and voices, `.OGC`**: 28 bytes (`-CGO`, size unpacked, 8 zeros, 0x1E, 44100), then plain Ogg Vorbis, one byte in 16 XORed as in `tools/msb.py`, the key
+  moved by a number that differs from file to file. The game unpacks a second of it at once.
+- **At its start it makes DirectShow's filter graph** (0x004B3860), for music from files that no release has, and leaves without a word if it cannot.
+- `tools/pck.py` left out what came after a subfolder; now it lists all 3218 entries.
+
 ## The Mac
 
-The plan is `docs/mac.md`: what the game asks of Direct3D 8 (counted with `--d3d8-census`), what the toolkit lacks, the steps.
+`docs/mac.md`: how it is made, what was checked, what was in the way, the tests.
+
+## For the PC
+
+The Mac session could not compile the Windows program and left `src/runtime/` alone, but for two comments in `host.c` (above `--check` and the wheel). Changed in files that Windows uses too: `CMakeLists.txt` (its Mac branch),
+`tools/rebase.py` (`ogg.dll` and `vorbis.dll` only where `sys.platform` is not `win32`; `build.ps1` will make the C once more, the same), `tools/pck.py`.
+In `pcrecomp/` only what Windows does not compile. So: build once, run a mission and a match by script, nothing should differ. To look at there:
+
+- `--dplay ours` still takes the address object (DPLAYX #4, `DirectPlayLobbyCreateA`) from Windows' `dplayx.dll`. Does it work on a PC without the DirectPlay
+  feature? The toolkit has one of our own (`dp4_com_lobby`).
+- `[check]` should not count a game's own sums ("Multiplayer" above).
+- `mac/wide.c` repeats what `host.c` does for the wide picture. One file for both would be safer.
 
 ## Keys
 
 The game's own list is `Output/MAPEADOINPUT.MSB`. It takes F9 and F11 only from window messages, not from DirectInput or `GetKeyState` (each tried
 alone, 2026-12-31), so it is enough that the presenter keeps the message (`PRESENT_KEY_CTRL`). `ckey VK` in `--control` is such a key.
+F10 and F12 do nothing in a mission (Mac, 2026-12-31).
+
+**The wheel turns the view in the 3D rooms, by the game itself** (DirectInput's; the tutorial's first lesson), one step a notch; Alt with the arrow keys does the
+same (Mac, by script, 2026-12-31). Out in a mission our hosts make it zoom, with the keys numpad + and -.

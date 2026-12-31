@@ -11,7 +11,7 @@
     }
   ],
   "status": "exploring",
-  "targets": ["Windows"],
+  "targets": ["Windows", "macOS"],
   "toolchain": "Pcrecomp",
   "approach": "Static x86-to-C recompilation of the game's exe, with a native host",
   "maintainers": [
@@ -20,5 +20,5 @@
       "link": "https://github.com/Norther85"
     }
   ],
-  "notes": "Commandos 3 as a native program for Windows 11, made on your own computer from your own GOG copy; no game files are included. Early: menus and first missions run, also in wide pictures, and two copies on one PC play a network match by script. Planned: network games between two computers, and a version for Macs with Apple silicon."
+  "notes": "Commandos 3 as a native program for Windows 11 and for Macs with Apple silicon, made on your own computer from your own GOG copy; no game files are included. 48,216 functions recompile to C with 0 lift errors. Early: movies, menus, sound, saves and the first missions run on both, also in 1920x1080; the Windows version was played by hand for a short time, the Mac version was checked by scripts only. Two copies on one computer play a network match by script, also the Windows and the Mac version together. No mission to its end yet, no network game between two computers yet."
 }

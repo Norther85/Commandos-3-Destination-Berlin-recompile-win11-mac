@@ -2597,6 +2597,17 @@ static void u_MessageBoxA(void) {
     uint32_t b = A32(3) & 0xF;
     RET(b == 4 || b == 3 ? 6u : b == 5 ? 4u : 1u, 4);    /* IDYES, IDRETRY, IDOK */
 }
+static void u_MessageBoxW(void) {
+    char s[2][512];
+    for (int i = 0; i < 2; i++) {
+        uint32_t p = A32(2 - i), n = 0;
+        while (p && MEM16(p) && n < sizeof s[i] - 1) s[i][n++] = (char)(MEM16(p) < 0x80 ? MEM16(p) : '?'), p += 2;
+        s[i][n] = 0;
+    }
+    fprintf(stderr, "[MessageBox] %s: %s\n", s[0], s[1]);
+    uint32_t b = A32(3) & 0xF;
+    RET(b == 4 || b == 3 ? 6u : b == 5 ? 4u : 1u, 4);
+}
 static void u_MessageBoxIndirectA(void) {
     uint32_t p = A32(0);
     fprintf(stderr, "[MessageBox] %s: %s\n", MEM32(p + 12) ? (const char *)hle_ptr(MEM32(p + 12)) : "",
@@ -2693,7 +2704,7 @@ const win32hle_shim win32hle_user32[] = {
     { "InvalidateRect", u_InvalidateRect }, { "ValidateRect", u_ValidateRect }, { "GetUpdateRect", u_GetUpdateRect },
     { "RedrawWindow", u_RedrawWindow }, { "UpdateWindow", u_UpdateWindow },
     { "BeginPaint", u_BeginPaint }, { "EndPaint", u_EndPaint },
-    { "MessageBoxA", u_MessageBoxA }, { "MessageBoxIndirectA", u_MessageBoxIndirectA },
+    { "MessageBoxA", u_MessageBoxA }, { "MessageBoxW", u_MessageBoxW }, { "MessageBoxIndirectA", u_MessageBoxIndirectA },
     { "RegisterClassA", u_RegisterClassA }, { "RegisterClassExA", u_RegisterClassExA },
     { "GetClassInfoA", u_GetClassInfoA }, { "GetClassNameA", u_GetClassNameA },
     { "CreateWindowExA", u_CreateWindowExA }, { "DefWindowProcA", u_DefWindowProcA },

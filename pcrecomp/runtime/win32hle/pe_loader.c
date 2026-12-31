@@ -84,7 +84,13 @@ static int pe_map_at(const char *path, pe_image *img, int anywhere) {
     memcpy(hle_ptr(base), file, opt->SizeOfHeaders);
     pe_section_header *sec = (pe_section_header *)((uint8_t *)&nt->OptionalHeader + nt->FileHeader.SizeOfOptionalHeader);
     for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        uint32_t copy = sec[i].SizeOfRawData < sec[i].VirtualSize ? sec[i].SizeOfRawData : sec[i].VirtualSize;
+        /* Windows maps whole pages: bytes of the file past VirtualSize, in its
+         * last page, are there too. Commandos 3 keeps two numbers of a patch
+         * in them (0x00BCA4C0; its water covered the land without). */
+        uint32_t mapped = round_up(sec[i].VirtualSize ? sec[i].VirtualSize : sec[i].SizeOfRawData, 0x1000);
+        uint32_t copy = sec[i].SizeOfRawData < mapped ? sec[i].SizeOfRawData : mapped;
+        if (sec[i].VirtualAddress >= span) continue;
+        if (copy > span - sec[i].VirtualAddress) copy = span - sec[i].VirtualAddress;
         if (copy && (size_t)sec[i].PointerToRawData + copy <= flen)
             memcpy(hle_ptr(base + sec[i].VirtualAddress), file + sec[i].PointerToRawData, copy);
     }

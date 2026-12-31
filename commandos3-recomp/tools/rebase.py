@@ -22,6 +22,11 @@ ROOT = os.path.dirname(HERE)
 MODULES = {
     'Commandos3.exe': 0x00400000,   # linked base: unchanged
 }
+# Not on Windows, which loads the game's own two files as they are: Ogg Vorbis, lifted with the game. Its structures are in
+# the game's memory and made for 32 bits, so a library of the Mac's cannot stand in. Both are linked at 0x10000000 and have
+# relocations; here they lie below 0x10000000, where win32hle begins to hand out memory. mac/port.c names them, ogg first.
+if sys.platform != 'win32':
+    MODULES.update({'ogg.dll': 0x0F000000, 'vorbis.dll': 0x0F010000})
 # The exe this project was made with: the GOG release 1.42 hotfix2 (25143), game id 1207662223.
 KNOWN = {'Commandos3.exe': '2694272aba34c8b3aeca4d6ed6f716a975950cf04b557cd5c185502cdb686801'}
 # Byte patches applied to the images, before lifting: (module, VA, the

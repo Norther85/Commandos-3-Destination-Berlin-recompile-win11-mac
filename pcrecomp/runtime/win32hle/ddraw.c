@@ -132,6 +132,12 @@ surf_t *hle_dd_surf(uint32_t obj) {
 }
 void hle_dd_mark(surf_t *s) { s->gen++; if (s == g_primary) { g_frame_seq++; if (hle_dd_primary_hook) hle_dd_primary_hook(); } }
 void hle_dd_mode(int *w, int *h, int *bpp) { *w = g_mode_w, *h = g_mode_h, *bpp = g_mode_bpp; }
+/* For Direct3D 8 (d3d8.c), which has no DirectDraw under it: the surface its
+ * pictures end in is the primary, so the presenter, --shot and the rest find
+ * them where they look; and the size of its back buffer is the mode. */
+void hle_dd_show(surf_t *front) { g_primary = front, g_frame_seq++; }
+static void set_mode(int w, int h, int bpp);
+void hle_dd_set_mode(int w, int h, int bpp) { set_mode(w, h, bpp); }
 /* An offscreen surface object for a host to hand the game (a movie
  * player's sample), in bpp or the display's own: 0 before DirectDraw is. */
 static uint32_t new_surface(int w, int h, int bpp, uint32_t caps, int primary);

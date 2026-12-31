@@ -30,6 +30,8 @@ void recomp_host_init(void) {
     win32hle_register(win32hle_advapi32);
     win32hle_register(win32hle_dsound);
     win32hle_register(win32hle_ddraw);
+    win32hle_register(win32hle_d3d8);
+    win32hle_register(win32hle_msvcrt);
     win32hle_register(win32hle_dinput);
     win32hle_register(win32hle_bink);
     win32hle_register(win32hle_smack);

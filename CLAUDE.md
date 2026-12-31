@@ -13,8 +13,9 @@ games between the two, either of them as the host.
   copy protection seen), at its linked base 0x00400000. `binkw32.dll`, `ogg.dll` and `vorbis.dll` are the game's own.
 - The engine is Commandos 2's, further on (C2 below): the same settings object, message table and wait function.
   Look for a finding in C2's `docs/plan.md` first, then find the same function here by its machine code.
-- **The picture is Direct3D 8**, not DirectDraw: `src/runtime/d3d8hook.c` on Windows. No other project has it;
-  the Mac needs a Direct3D 8 of its own. **The plan for the Mac: `docs/mac.md`.**
+- **The picture is Direct3D 8**, not DirectDraw: `src/runtime/d3d8hook.c` on Windows, `pcrecomp/runtime/win32hle/d3d8.c` on a Mac.
+- **The Mac version: `docs/mac.md`.** Its host is `mac/port.c` and `mac/wide.c`; `wide.c` repeats a part of `src/runtime/host.c`, so
+  a change in one belongs in the other. On a Mac `ogg.dll` and `vorbis.dll` are lifted with the game.
 - DirectSound, DirectInput 7, DirectPlay 4; movies are Bink (`.bik`), music and voices Ogg Vorbis.
 - Registry: `HKLM\SOFTWARE\Pyro\Comm3\3.0`, served from `commandos3.reg` beside the program.
 - Settings, profiles and saves are in `Output` in the game's folder. Tests must not write to the user's own: give
@@ -32,6 +33,10 @@ py -3 tools\rebase.py; py -3 tools\catalog.py; py -3 run_lift.py; .\build.cmd
 `build\commandos3.exe --dry-run` must end with `imports: 0 unresolved`. Hidden, silent test:
 `bash tools/drive.sh NAME SECONDS "line" "line" ...` (with a game copy of its own, several at once: `tools/one.sh`); pictures and log go to `work/t/NAME*`. The lines are the
 host's `--control` commands (`host.c`, above `control_thread`).
+
+On a Mac `build-mac.sh` does all of it and makes the app. By hand, from `commandos3-recomp/`: the same tools with
+`../pcrecomp/.venv/bin/python -I`, then `ninja -C build-mac`. Hidden tests: `tools/mac_drive.py`, also two games in a network match, one of
+them a PC's build under Wine if wanted.
 
 # Rules for every recompilation project
 
@@ -94,7 +99,7 @@ other projects. Collected 2026-12-27.
 | ES2 | `EarthSiege-2-recompile-win11-mac` | two Borland programs, GDI, CD audio; Windows |
 | C2 | `Commandos-2---Men-of-Courage-recompile-win11-mac` | DirectDraw 7, DirectInput 7, DirectPlay 4, Indeo movies; Windows and Mac |
 | S3 | `Settlers-3-Ultimate-Collection` (on the disk, not published yet) | DirectDraw 2, MCI movies; Windows |
-| C3 | this repository | Direct3D 8, DirectInput 7, DirectPlay 4, Bink, Vorbis; Windows (started 2026-12-31) |
+| C3 | this repository | Direct3D 8, DirectInput 7, DirectPlay 4, Bink, Vorbis; Windows and Mac (started 2026-12-31) |
 
 `n32/`, `hle/`, `present/`, `recomp32/` are folders in `pcrecomp/runtime/`: `n32` is `native32` (Windows), `hle` is
 `win32hle` (Mac, Linux).
@@ -110,6 +115,7 @@ other projects. Collected 2026-12-27.
 | VQA in the right colours (555) | D2K `dune2000-recomp/src/runtime/host.c` |
 | Movies that take a whole core or ignore Esc (`BinkWait`) | RH `robin-recomp/src/runtime/host.c`, `shim_BinkWait` |
 | Bink on a Mac without a busy core, Esc works (`BinkWait` rests) | RH `hle/bink.c` |
+| Bink films shown at another rate than theirs (`BinkSetFrameRate`), the sound with them as in the original; frames for Direct3D 8, Mac | C3 `hle/bink.c` |
 | Indeo 3, Cinepak, Video 1 and RLE `.avi` without any codec, played for MCI (Indeo 4 and 5: not made) | ES2 `es2-recomp/src/runtime/movie.c`, checked against ffmpeg by `es2-recomp/tools/movie_check.py` |
 | Indeo 5 `.avi` played through MCI: Motion JPEG copies shown by the clock, the sound stays MCI's | S3 `settlers3-recomp/src/runtime/movie.c`, `settlers3-recomp/tools/movies.py` |
 | Indeo 5 `.avi` played through AMMultiMediaStream: copies made with ffmpeg, the file swapped as the game opens it | C2 `commandos2-recomp/tools/movies.py`, `shim_MultiByteToWideChar` in `commandos2-recomp/src/runtime/host.c`; on a Mac CMD's `hle/amstream.c` plays the originals |
@@ -122,6 +128,7 @@ other projects. Collected 2026-12-27.
 | DirectSound on a Mac | JA2 `hle/dsound.c`; with notifications (`IDirectSoundNotify`, for streams that wait for an event): C2 `hle/dsound.c` |
 | CD audio from a disc image | CMD `pcrecomp/runtime/cdda/cdda.c`, `hle/cdrom.c` |
 | FMOD 3 on a Mac (samples, streams, Ogg and WAV, pan, level meter) | RH `hle/fmod.c` |
+| Ogg Vorbis from the game's own `ogg.dll` and `vorbis.dll`, lifted with the game, Mac | C3 `commandos3-recomp/tools/rebase.py`, `MODULES`; `.modules` in `hle/apphost.c`; `hle/msvcrt.c` |
 | `waveOut` in place of DirectSound that crackles; a volume setting | XF `xfiles-recomp/src/runtime/host.c` |
 | A program that Windows keeps silent is repaired | RH `n32/native32.c`, `session_mute` (first made for SHOGO) |
 | Measuring what really plays | SHOGO `shogo-recomp/tools/audio_meter.c`, `shogo-recomp/tools/audio_where.c` |
@@ -136,7 +143,7 @@ other projects. Collected 2026-12-27.
 | Wide picture in a game that only knows 4:3 | RH `robin-recomp/src/runtime/host.c`, `sub_0055DBB0`, `draw_button`; Mac: `robin-recomp/mac/port.c` |
 | Wide picture by making the game's files and code wider; a server that tells its players the size | CMD `commandos-recomp/src/runtime/wide.c`; Mac: `mac.c` there, `commandos-recomp/server/mac/port.c` |
 | Wide picture where the renderer's fixed lists are too short: longer ones by patching stack frames and tables before the lift | C2 `commandos2-recomp/tools/rebase.py`, `widen`; the sizes: `size_set` in `commandos2-recomp/src/runtime/host.c`, Mac: `size_start` in `commandos2-recomp/mac/port.c` |
-| Wide picture for a game with a pool of tile textures (Direct3D 8), and wrong numbers in the game's archives corrected as they are read | C3 `commandos3-recomp/tools/rebase.py`, `PATCHES`; `shim_ReadFile` in `commandos3-recomp/src/runtime/host.c` |
+| Wide picture for a game with a pool of tile textures (Direct3D 8), and wrong numbers in the game's archives corrected as they are read | C3 `commandos3-recomp/tools/rebase.py`, `PATCHES`; `shim_ReadFile` in `commandos3-recomp/src/runtime/host.c`; Mac: `commandos3-recomp/mac/wide.c` |
 | 16-bit pixels written by the game into a locked Direct3D 8 back buffer that has 32 bits | C3 `hook_lock` in `commandos3-recomp/src/runtime/d3d8hook.c` |
 | A moving landscape made of strips for 4:3: a third strip, and the open parts above and below filled from the strips | C3 `sub_004A7DB0` in `commandos3-recomp/src/runtime/host.c`, `PATCHES` in `commandos3-recomp/tools/rebase.py` |
 | No black beside a map smaller than the picture: the view's zoom held so that the map fills it | C3 `map_fill` in `commandos3-recomp/src/runtime/host.c`, `HOST_WRAPS` in `commandos3-recomp/run_lift.py` |
@@ -144,6 +151,7 @@ other projects. Collected 2026-12-27.
 | Full-screen DirectDraw in a window, flip chain | RH `n32/native32.c`; flips held to 60 a second: D2K `n32/native32.c` |
 | DirectDraw 7 on a Mac | RH `hle/ddraw.c` (from DS, without Direct3D) |
 | Direct3D 8 game shown by our presenter, Windows | C3 `commandos3-recomp/src/runtime/d3d8hook.c` |
+| Direct3D 8 on a Mac, for a game without shaders | C3 `hle/d3d8.c`, on DS's `hle/d3d_metal.m` with blend operations and big textures added |
 | Direct3D 7 on a Mac | DS `hle/ddraw.c`, `hle/d3d7.c`, `hle/d3d_metal.m` |
 | Direct3D of DirectX 5 on a Mac | TLJ `hle/d3d.c` |
 | OpenGL and SDL2 games: Windows / Mac | DESP `desperados-recomp/src/runtime/glpresent.c` / `desperados-recomp/mac/glpresent.c`, `hle/opengl.c`, `hle/sdl2.c` |
@@ -154,7 +162,7 @@ other projects. Collected 2026-12-27.
 | Instruments in a view that has none: the game paints its cockpit into a hidden picture, the panels are copied from it | ES2 `es2-recomp/src/runtime/outside.c` |
 | Pointer or small changes drawn on the primary just after the picture, shown at once and not 40 ms late, Mac | C2 `hle/screen.c`, `hle_screen_at_once` |
 | Window given to DirectDraw covers the full screen in every mode, wherever the game had put it, Mac | C2 `hle/user32.c`, `hle_set_full_window`; `hle/ddraw.c` |
-| Presenter's keys behind Ctrl, for a game that uses F9 to F12 itself | ES2 `present/present_win.c`, `PRESENT_KEY_CTRL` |
+| Presenter's keys behind Ctrl, for a game that uses F9 to F12 itself | ES2 `present/present_win.c`, `PRESENT_KEY_CTRL`; Mac: all four go to the game, C3 `.game_keys` in `hle/apphost.h` |
 | Which Direct3D 8 methods, formats and states a game uses, counted while it runs | C3 `commandos3-recomp/src/runtime/d3d8census.c` |
 | Black picture once installed (a compatibility flag) | RH `n32/native32.c`, `dd_shimmed` |
 
@@ -168,7 +176,7 @@ other projects. Collected 2026-12-27.
 | Map scrolling at the edges for a game that has none | S3 `edge_thread` in `settlers3-recomp/src/runtime/host.c` |
 | Mouse wheel for a game that has only keys for it (zoom): a notch is one press, held long enough for the game's step | C2 `wheel_turn` in `commandos2-recomp/src/runtime/host.c`; Mac: `wheel` in `commandos2-recomp/mac/port.c` |
 | WASD and mouse aim for a game steered by keys, the mouse free on maps and in menus | ES2 `es2-recomp/src/runtime/controls.c` |
-| Input for hidden tests without touching the real mouse | RH `n32/dinput32.c`; a test's commands: `robin-recomp/src/runtime/host.c`, `--control`; Mac: `hle/apphost.c`, with the button held (`drag`) and the pointer outside the window too (`point`, `tap`) |
+| Input for hidden tests without touching the real mouse | RH `n32/dinput32.c`; a test's commands: `robin-recomp/src/runtime/host.c`, `--control`; Mac: `hle/apphost.c`, with the button held (`drag`) and the pointer outside the window too (`point`, `tap`); a real window that leaves the real mouse alone: C3 `hle_screen_tested` in `hle/screen.c` |
 | Mouse wheel zoom for a 2D game: another picture size in the same window, taken by the game's own size key | S3 `zoom_wheel`, `s3_zoom` in `settlers3-recomp/src/runtime/host.c` |
 | Several hidden tests at once, for a game that starts only once (its mutex) | C2 `shim_CreateMutexA` in `commandos2-recomp/src/runtime/host.c` |
 | The game stops while another program is in front, Mac | RH `robin-recomp/mac/port.c`, `in_front` |
@@ -194,6 +202,9 @@ other projects. Collected 2026-12-27.
 
 | Feature | Where |
 |---|---|
+| A section's last page loaded whole, as Windows does: numbers behind its end were 0. **Every Mac port needs it** | C3 `hle/pe_loader.c` |
+| The x87 stack as a pointer, for a Mac that is too slow at unpacking sound: the same numbers sooner | C3 `RECOMP_X87_RING`, `RECOMP_X87_LOCAL` in `commandos3-recomp/CMakeLists.txt` |
+| A game that ends at its start without a word, because DirectShow's filter graph is missing, Mac | C3 `graph_create` in `commandos3-recomp/mac/port.c` |
 | C++ exceptions: Windows / Mac | RH `n32/eh32.c` / RH `hle/eh_hle.c` (DS's), TLJ `tlj-recomp/src/posix/eh.c` |
 | C runtimes on a Mac: MSVCRT and MSVCP60 / Visual C++ 2013 | TLJ `tlj-recomp/src/posix/crt.c`, `tlj-recomp/src/posix/cxxrt.c` / DESP `hle/msvcrt.c`, `hle/msvcp.c` |
 | MFC42 lifted, for a Mac | TLJ `tlj-recomp/src/posix/winmore.c`, `tlj-recomp/tools/rebase.py` |
@@ -222,7 +233,7 @@ other projects. Collected 2026-12-27.
 | Windows help (`.hlp`) as a web page: text, links, pictures with their hot spots | ES2 `es2-recomp/tools/manual.py` |
 | One-step build and app on a Mac | RH `build-mac.sh` (JA2's, with two languages in one app); another way: TLJ `build.command`, `tlj-recomp/tools/mac_app.py` |
 | Files left out of the app, or put into it from elsewhere | RH `pcrecomp/tools/macport/macport.py`, `app --skip`, `--add` |
-| A Windows build tested on a Mac under Wine, with neither window nor sound, also in a network game with the Mac build | C2 `commandos2-recomp/tools/mac_drive.py` |
+| A Windows build tested on a Mac under Wine, with neither window nor sound, also in a network game with the Mac build | C2 `commandos2-recomp/tools/mac_drive.py`; for Direct3D 8, and a game that crashes without a sound device: C3 `commandos3-recomp/tools/mac_drive.py`, `commandos3-recomp/tools/silent_dsound.c` |
 | A Mac port from one small file; census of what is missing; smoke test | JA2 `pcrecomp/tools/macport/macport.py`, `ja2-recomp/mac/port.c` |
 | Function list compared with Ghidra's | TLJ `tlj-recomp/tools/score_ghidra.py` |
 | Finding one wrongly lifted function | DESP `desperados-recomp/tools/bisect_lift.py` |

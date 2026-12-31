@@ -62,6 +62,11 @@ typedef struct apphost_game {
     hle_menu_item_t *menu;
     int menu_n;
     void (*menu_chosen)(int id);
+    /* The game's own DLLs that were lifted with it (work/rebased/<name>), in
+     * the order they start in, NULL at the end; or NULL. What the exe and the
+     * later ones import from them is their own code, before any shim. */
+    const char *const *modules;
+    int game_keys;              /* the game uses plain F9 to F12: the picture's settings are in the menus alone */
 } apphost_game;
 #define APPHOST_MENU 1000
 

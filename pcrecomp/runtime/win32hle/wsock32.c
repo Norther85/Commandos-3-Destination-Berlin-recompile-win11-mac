@@ -510,5 +510,8 @@ const win32hle_shim win32hle_wsock32[] = {
     SHIM2(112, "WSASetLastError", w_WSASetLastError),
     SHIM2(115, "WSAStartup", w_WSAStartup),
     SHIM2(116, "WSACleanup", w_WSACleanup),
+    /* WS2_32 by number, what Commandos 3 takes from it (its own address, for the
+     * network menu). Its numbers are WSOCK32's, but not 10 to 12. */
+    { "ws2_32.dll#52", w_gethostbyname }, { "ws2_32.dll#57", w_gethostname }, { "ws2_32.dll#115", w_WSAStartup }, { "ws2_32.dll#116", w_WSACleanup },
     { 0, 0 }
 };

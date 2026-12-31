@@ -67,6 +67,9 @@ else can go in it:
   win32hle's, so the port's version wins.
 - `.option` and `.usage`: options of the game's own.
 - `setup()`: win32hle knobs set before the game starts (`hle_mss_waveout_only`).
+- `.modules`: the game's own DLLs that were lifted with it (`tools/rebase.py`, `MODULES`), in the order they start in. What the exe
+  imports from them is their code; they start with DllMain before it. What they want of MSVCRT is in `msvcrt.c`: only a little.
+- `.game_keys = 1`: the game uses plain F9 to F12 itself (below).
 - The bodies `run_lift.py` leaves out (`HOST_BODIES`, written by hand in the
   Windows host's `src/runtime/`): the Mac port needs them too, as files beside
   `port.c` added to `SOURCES`. `init` warns when a project has any.
@@ -112,6 +115,9 @@ program. They are kept for the next start in `<id>.window`. The mouse is held in
 picture unless the port says `hle_screen_confine(0)`; Ctrl+Cmd lets go of it, a click takes it back.
 In full screen the top bar stays away, since a game scrolls at the screen's edge.
 
+A game that uses F9 to F12 itself gets all four with `.game_keys = 1` in `mac/port.c`: the presenter takes none of them, and the menu
+does not name them. Cmd+comma, Ctrl+Cmd+F, Alt+Enter and the top bar stay.
+
 A port adds lines of its own below them, in both menus: `.menu` and `.menu_n` in `mac/port.c`
 (at most eight, `hle_menu_item_t`, a submenu with ids from `APPHOST_MENU`), and `.menu_chosen`,
 called with the id. `apphost_set` keeps what was chosen in the same `<id>.window`,
@@ -130,12 +136,14 @@ a moment. Commandos has its wide picture there (`commandos-recomp/src/runtime/ma
 | `--strict` | stop at the bind if anything is not answered (by default a stub names itself when called) |
 | `--watchdog S` | after S seconds, say where the game is and stop (exit code 4) |
 | `--shot S FILE`, `--key S KEY`, `--click S X Y`, `--quit S` | the test script, at S seconds |
-| `--control FILE` | the same while it runs: a line added to FILE is done at once (`click X Y`, `rclick X Y`, `move X Y`, `drag X Y X Y ...`, `wheel N`, `key KEY`, `down KEY`, `up KEY`, `type TEXT`, `shot FILE`, `quit`). `drag` holds the left button along the way (`hold X Y` and `drop X Y` are its two ends). `key` goes straight to the game; `press KEYS` is a key as the window gets it (`F12`, `Cmd+,`), and `bar MENU/ITEM` a click in the top bar (`bar Picture/Scaling/CRT`): the window has to be in front for `press`. `shown FILE` saves the window as it is, scaled, where `shot` saves the game's own frame. `point X Y` is as if the desktop's pointer were there, in the window's points and also outside it, and `tap` its left button: the real mouse stays free |
+| `--control FILE` | the same while it runs: a line added to FILE is done at once (`click X Y`, `rclick X Y`, `move X Y`, `drag X Y X Y ...`, `wheel N`, `key KEY`, `down KEY`, `up KEY`, `type TEXT`, `shot FILE`, `quit`). `drag` holds the left button along the way (`hold X Y` and `drop X Y` are its two ends, `mhold` and `mdrop` the middle button's). `key` goes straight to the game; `press KEYS` is a key as the window gets it (`F12`, `Cmd+,`), and `bar MENU/ITEM` a click in the top bar (`bar Picture/Scaling/CRT`): the window has to be in front for `press`. `shown FILE` saves the window as it is, scaled, where `shot` saves the game's own frame. `point X Y` is as if the desktop's pointer were there, in the window's points and also outside it, and `tap` its left button. A window driven this way neither holds nor moves the real mouse and does not listen to it (`hle_screen_tested`) |
 | `--trace` | every import call |
 
 Variables: `HLE_FILETRACE=1` logs file opens (`2` also logs reads and seeks),
 `HLE_MSSTRACE=1` logs Miles, `HLE_FMODTRACE=1` logs FMOD, `HLE_MOVIETRACE=1` logs ActiveMovie,
 `HLE_PRESENTTRACE=1` logs the pictures shown a second,
+`HLE_D3D8TRACE=1` what Direct3D 8 drew, every 5 s (a number above 1 lists the draws of that picture), `HLE_METALTRACE=1` the graphics
+chip's side of it, `HLE_D3DSOFT=1` draws it in software, to tell a wrong state from a wrong shader,
 `HLE_MSGTRACE=1` logs the messages a window procedure gets, and
 `HLE_PACETRACE=1` logs how a game holds its frames back (below).
 
@@ -272,8 +280,22 @@ makes as Windows does (the same button again within 500 ms and 4 by 4 pixels).
 
 Its Indeo 5 movies played through `amstream.c` as it was.
 
+## What Commandos 3 needed
+
+1. **Direct3D 8** (`d3d8.c`): for a game that draws without shaders. It stands on the renderer made for Direct3D 7 (`d3d_metal.m`,
+   `d3d_gpu.h`) and shows its pictures through DirectDraw's primary (`hle_dd_show`), so everything after that is as it was.
+2. **DLLs of the game's own, lifted with it** (`.modules`): Ogg Vorbis, whose structures lie in the game's memory and are made for 32 bits.
+3. **Whole pages of a section.** Windows maps a section up to the end of its last page, with what the file has there. The loader stopped
+   at VirtualSize, and two numbers of a patch behind it were zero (`pe_loader.c`).
+4. **A stand-in for DirectShow's filter graph** in `port.c`: the game leaves at its start, without a word, if it cannot make one.
+   **If a game ends at once and says nothing, look at the last `CoCreateInstance` in the log.**
+5. **Big textures before the picture, not in it.** Each piece copied into a texture within a picture cuts the drawing in two on
+   Apple's graphics chips. `d3d_metal.m` sends the pieces of big ones ahead, unless a draw has already read the place.
+6. **The x87 stack as a pointer** (`RECOMP_X87_RING RECOMP_X87_LOCAL`): the game unpacks a second of music at once, which took 41 ms of
+   a picture's 40. The numbers are the same: programs with either stack played a network match in step.
+
 ## Still to do in win32hle
 
 Miles' MIDI/XMIDI sequences and 3D providers, DirectPlay other than version 4
-(`runtime/dplay4`), Direct3D before 6, DirectMusic, OpenGL, Glide, FMOD's music modules and 3D sound. Run the census on a game
+(`runtime/dplay4`), Direct3D before 6, Direct3D 8's shaders, lights, cube and volume textures, DirectMusic, OpenGL, Glide, FMOD's music modules and 3D sound. Run the census on a game
 first: it lists which of these that game needs.

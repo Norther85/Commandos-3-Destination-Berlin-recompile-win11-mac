@@ -1,22 +1,114 @@
-# Commandos 3 on a Mac: the plan
+# Commandos 3 on a Mac
 
-Written on 2026-12-31 on the PC, for the session that starts on the Mac. **Nothing of it is made yet.** Read `docs/plan.md` first, then
-this, then `pcrecomp/docs/MACOS.md` and "The Mac port" in Commandos 2's `docs/plan.md` (C2 below): the engine is the same, and most of what
-was hard there is solved in the toolkit here. What is new is **Direct3D 8**; second comes Ogg Vorbis.
+How the Mac version is made, what was checked and how, what is left. It began as a plan written on the PC and was made on the Mac on
+2026-12-31 (M4, 16 GB, macOS 26.5). Read `docs/plan.md` first; how the toolkit's Mac side works in general is in `pcrecomp/docs/MACOS.md`.
 
-Aim: missions at 1920x1080 on Apple silicon, and network games with the Windows build, either of them as the host.
+**All of it was checked by script only: hidden and silent runs, pictures looked at, sound measured. Nobody has played it by hand yet.**
 
-## Before the first step
+## State
 
-On the Mac:
+| What | State | Checked by |
+|---|---|---|
+| Lift | 48,216 functions, 0 errors, the C the same as the PC's; `ogg.dll` (298) and `vorbis.dll` (349) with it | compared with the PC's files |
+| Imports | all 285 answered | `--dry --strict`, `macport.py census --strict` |
+| Start movies, menus | work | pictures beside the PC's |
+| Missions at 1920x1080 | all eleven saves load and draw, zoomed two steps and scrolled: snow, the harbour's water, the enemy's green view, shadows, the train | pictures beside the PC's |
+| 2560x1440 and 3440x1440 | Stalingrad 1 loads, draws and scrolls; 36 to 38% of one core. Nothing else tried in these sizes | pictures |
+| Missions started from the menu | Stalingrad 1 (800x600 and 1920x1080), Central Europe 1, Normandy 1: briefing, opening scene with subtitles, first picture. None played to its end | pictures |
+| The tutorial's 3D rooms | 800x600 and 1920x1080, pause menu too | compared with the PC's pictures point by point: 91 to 98% exactly the same, the rest off by a shade |
+| Even pictures | 25 a second. The longest gap after loading 41.7 ms (Stalingrad 1, 1920x1080), 40.8 ms scrolling over the harbour; about 30 to 37% of one core. A test's `shot` makes a gap of its own. A build with `--quick` is late once with every second of music, 84 to 108 ms | `--pace` |
+| Sound | effects, voices, music and films are in what goes to the loudspeaker, without gaps or jumps. **Not listened to** | recorded with `SOUND=raw`; all 55 music files and 917 WAV unpacked |
+| Mouse | scrolls at all four edges, in a window and in full screen; 10 points outside the window still count as its edge, 60 do not. The wheel zooms, and in the 3D rooms it turns the view (the game's own) | the window's own code, on SDL's screen without a screen |
+| Keys | F9 opens and closes the map, F11 changes the camera's pointer; quicksave and quickload (Ctrl+S, Ctrl+L). F10 and F12 reach the game and do nothing there. Cmd+comma, Ctrl+Cmd+F and the top bar are the window's | the app's real window, driven by a script (39 s, 3440x1440 display); quicksave and quickload hidden |
+| Network, Mac with Mac | 705 turns of a deathmatch, both at 1920x1080, all the same | `tools/mac_drive.py --pair` |
+| Network, Mac with Windows | either as the host, our DirectPlay or Microsoft's, recompiled or original code: 540 to 605 turns each, all the same | the PC's build under Wine, table below |
+| `build-mac.sh` | from GOG's installer to the app and its test run in 13 minutes on an M4 with two files at a time (the C 340 s, the build 393 s); the folder has 6.5 GB then, the installer with it | run in a clean copy of the project; the app then started as Finder does it (`open`), hidden |
 
-- this repository, and beside it C2 and Dungeon Siege (DS), for the parts named below, from GitHub;
-- the user's own GOG installer (1.42 hotfix2 (25143)) in `cd/`, for `innoextract`; the exe must have the sha256 in `docs/plan.md`;
-- for tests the eleven saves (`P000*.SAV` and `PERFILES.DAT`) in `commandos3-recomp/work/saves/Output/`. Copies only, never the user's own;
-- Homebrew's `sdl2`, `ffmpeg`, `innoextract`, `cmake`, `ninja`; Python with `pefile` and `capstone` 5 (C2's `build-mac.sh` checks all this);
-- for step 9: Wine or CrossOver, and a `commandos3.exe` built on the PC, carried over by the user. Never through the repository.
+## How it is made
 
-`work/`, `game`, `src/recomp/gen` and `build` are not in the repository: they are made again.
+| Part | Where |
+|---|---|
+| The host: wait, wheel, mouse, the mission's size, `--check`, registry | `commandos3-recomp/mac/port.c` |
+| What the wide picture changes in the game (the functions `run_lift.py` leaves to the host) | `commandos3-recomp/mac/wide.c` |
+| Direct3D 8 | `pcrecomp/runtime/win32hle/d3d8.c`, new; it draws with Dungeon Siege's Metal renderer (`d3d_metal.m`, `d3d_gpu.h`) |
+| Music and voices | the game's own `ogg.dll` and `vorbis.dll`, lifted with it; `msvcrt.c`, new, has the 15 functions they want |
+| Films | `bink.c` (ffmpeg) |
+| Network | `pcrecomp/runtime/dplay4`, `dp4hle.c`: DirectPlay 4 of our own, the same as on Windows |
+| One-step build | `build-mac.sh`; its test run is described in `commandos3-recomp/mac/macport.json` |
+
+`mac/wide.c` does the same as those parts of `src/runtime/host.c`, written a second time: the Windows host could not be compiled on the Mac, so it
+was left alone. **A change in one belongs in the other, or two players' games part.** Best would be one file for both.
+
+### Direct3D 8 (`d3d8.c`)
+
+- The interfaces are ours, in the game's memory. A draw becomes the state and the vertices of `d3d_gpu.h`'s `draw()`, which Metal draws, or
+  `d3d_raster.c` in software (`HLE_D3DSOFT=1`): that tells a wrong state from a wrong shader.
+- Vertices are copied at each draw, so a lock gives the buffer as it is and never waits.
+- The back buffer always has 32 bits. While 0x00410940 runs (snow, rain) a lock hands out a copy with 16, as `hook_lock` does on Windows.
+- The device's state is an array of numbers, so a state block is a list of places and values.
+- `Present` gives the picture to `screen.c`, where scaling, colour, full screen and the menu are. It must not be announced there as a flip of DirectDraw's:
+  the presenter then holds pictures back to a display's rhythm (deduced from its code, not tried).
+- Added to Dungeon Siege's renderer: `BLENDOP`, 16-bit depth, A8 textures. Textures with more than 65,536 pixels are sent to the graphics chip in pieces
+  **before** the picture that needs them, unless something drawn earlier in it reads the same place. Sent within the picture, each of the 36 pieces of
+  the water's mask cut the drawing in two, and scrolling over the harbour was slow.
+- `HLE_D3D8TRACE=1`: what was drawn, every 5 s; a number above 1 lists the draws of that picture. `HLE_METALTRACE=1`: the graphics chip's side.
+  What the game asks for and `d3d8.c` does not have is said once: `[d3d8] not here:`. In no run so far.
+
+### What was in the way
+
+- **The game leaves at its start without a word** when DirectShow's filter graph cannot be made (0x004B3860): it wants to play music from files no release has.
+  `port.c` has a stand-in that plays nothing.
+- **Water over the land in the harbour**, on the Mac only: two numbers that `tools/rebase.py` puts behind the end of `.rdata` (0x00BCA4C0) were zero. Windows
+  loads whole pages of a section, our loader stopped at its size. `pe_loader.c`.
+- **One picture of 80 ms with every second of music.** The game unpacks a second of it at once; that took 41 ms. The x87 stack as a pointer, with registers for
+  what a function pushes itself (`RECOMP_X87_RING`, `RECOMP_X87_LOCAL` in `CMakeLists.txt`), gives the same numbers sooner: a match between a
+  program with the old stack and one with the new had 704 turns, all the same.
+- **The sound of `Pyro.bik` stuttered at its end.** The game shows every film at 25 pictures a second (`BinkSetFrameRate`); this one was made for 30. The original
+  (binkw32.dll 1.5s, 0x30012DC3) plays its sound slower too, and deeper. So does `bink.c` now.
+- The mouse is held in the picture while the window has the focus, since the game scrolls only while the pointer is on the outermost pixel.
+
+## Network games, Mac and Windows
+
+Two hidden games on this Mac, a deathmatch in Stalingrad, about half a minute of play, orders from both players, every turn's sum of where everybody is
+compared from both logs. The Windows side is the build made on the PC on 2026-12-31, under Wine 11 at 800x600; the Mac side is at 1920x1080.
+"Original" is the game's own machine code (`--native`).
+
+| Host | Player | DirectPlay on the Windows side | Turns compared |
+|---|---|---|---|
+| Mac | Mac | | 705, all the same |
+| Mac | recompiled | ours | 588, again 553 and 601, all the same |
+| recompiled | Mac | ours | 579, all the same |
+| Mac | recompiled | Microsoft's | 605, all the same |
+| recompiled | Mac | Microsoft's | 578, all the same |
+| Mac | original | Microsoft's | 540, all the same |
+| original | Mac | Microsoft's | 547, all the same |
+
+- **Not shown by it:** a real PC's processor, a real network between two computers, more than half a minute.
+- With several networks (Wi-Fi and a VPN) both players have to choose the address of the same one; the first is chosen already.
+- DirectPlay alone: `tests/dp4posix.c`, also with every tenth packet lost (`DP4_LOSS=10`): nothing wrong.
+
+## Tests
+
+From `commandos3-recomp/`, with the program built. No window, nothing to hear; each run ends itself. Pictures and logs go to `work/runs/NAME`.
+With a window (`--control` without `--headless`) the real mouse is left alone too.
+
+```bash
+python3 -I tools/mac_drive.py first -s work/saves/Output/P0001001.SAV load shot "hold right 2" shot -- --size 1920x1080 --pace
+```
+
+```bash
+python3 -I tools/mac_drive.py --pair two -s work/saves/Output/P0001001.SAV
+```
+
+`--host` or `--join` with a PC's `commandos3.exe` makes that side the Windows build, under Wine. What that took, all in `wine_ready` there:
+
+- No screen driver (`Graphics` = `null`) and wined3d's Vulkan renderer; with the usual one the game says "You need DirectX version 8.1".
+- A silent `dsound.dll` of our own (`tools/silent_dsound.c`): without any sound device the game crashes at its first film ("The game's files" in `docs/plan.md`).
+- Microsoft's `dplayx.dll`, also for `--dplay ours`: the host takes the address object (DPLAYX #4) from the system's DLL, and Wine's own refuses its 16-bit names
+  ("Error in connection").
+- 800x600 for that side: in 1920x1080 Wine's Vulkan part crashes at a mission's start, in single player too.
+
+Others: `macport.py smoke` (`mac/macport.json`), `pcrecomp/runtime/win32hle/build_selftests.sh`, `pcrecomp/runtime/dplay4/tests/dp4posix.c`.
 
 ## What the game asks of Direct3D 8
 
@@ -42,95 +134,46 @@ six interfaces, and **no vertex or pixel shaders**. It uses **state blocks** all
 | Culling, fog | cull 1 to 3; no fog, no stencil |
 | Back buffer, locked | 0x00410940 (snow, rain) writes 16-bit pixels: `hook_lock` in `d3d8hook.c` hands it a 565 copy and puts back what it changed |
 
-## How to make it
+## The functions the lift leaves to the host
 
-**A new `pcrecomp/runtime/win32hle/d3d8.c` on DS's Metal renderer.** The guest sees interfaces of our own in its memory, as in `ddraw.c`; what
-it draws becomes `rstate_t` and `gvert_t` for the renderer's `draw()`.
+The names in `HOST_WRAPS` and `HOST_BODIES` of `run_lift.py`. The Mac does not link until each is there.
 
-- Take from DS: `d3d_metal.m` and `d3d_gpu.h` (ours are older and have no `draw()`), with what they need of DS's `ddraw.c` and `d3d.c`. Merge by hand: our
-  `ddraw.c` has C2's later fixes. `d3d7.c` is the pattern for transforms and for mapping pixels half a pixel over; do not copy it whole.
-- DS's renderer already has all the stage operations above and all the blend factors. **Missing in it: `BLENDOP`.** Add a field to `rstate_t`,
-  set `rgbBlendOperation` in `make_pipe_vs`, and put it into the pipeline's key.
-- Target 32 bits (BGRA8), as on Windows, whatever the game asks for; the lock with 16 bits as in `hook_lock`.
-- `d3d_raster.c` (software) stays as the second renderer: hidden tests with it tell a wrong state from a wrong shader.
-- `Present` gives the picture to `screen.c`, so FSR, full screen and the menu stay as they are.
-- D3DX 8 is linked into the game and lifted with it: nothing to make.
-
-**Vorbis: lift `ogg.dll` and `vorbis.dll` with the game.** The structures of both are in the game's memory and are for 32 bits, so Homebrew's library cannot
-stand in. Both are Visual C++ 6 with relocations, both linked at 0x10000000: move one in `rebase.py`. `vorbis.dll` wants 15 functions of MSVCRT
-(`_CIpow`, `_ftol`, `floor`, `ceil`, `frexp`, `ldexp`, `qsort`, `toupper`, memory, `_initterm`, `_adjust_fdiv`): TLJ's `crt.c` has them. DS and TLJ lift several modules.
-
-**Imports.** Compared by name only; the census (`macport.py`) on the Mac decides. Missing in `win32hle`: `OutputDebugStringW`, `CheckRadioButton`,
-`MessageBoxW`, COMCTL32 #17, `GetSaveFileNameA`, `ChooseFontA`, `Direct3DCreate8`, `_BinkSetFrameRate@8`, `_BinkDX8SurfaceType@4`. DSOUND #1 and
-DPLAYX #4 are there for C2.
-
-## From `src/runtime/host.c` to `mac/port.c`
-
-`mac/port.c` does not exist yet; `CMakeLists.txt` already names it. Start from C2's. The lift makes the names in `HOST_WRAPS` and `HOST_BODIES`
-of `run_lift.py` the host's, so **the Mac does not link until each of them is there**:
-
-| Functions | What |
-|---|---|
-| 0x00565900, 0x00565950, 0x005659A0, 0x005659E0, 0x00565A40 | the size of a mission's picture (`size_set`) |
-| 0x006C87C0, 0x00485570, 0x0067E3B0 | zoom held so that the map fills the picture (`map_fill`), between two levels too |
-| 0x004A7DB0 (calls 0x004A7C30, 0x0041BE40, 0x004A4F30) | the moving train's landscape |
-| 0x004EBCC0, 0x004EC180, 0x0041DEB0 | a mission's title in the middle, and the black at its end |
-| 0x005FAC00, 0x005FB810, 0x005FBAE0, 0x0045C250, 0x00975180 | hints, manual, "HELP" and "CLOSE" |
-| 0x00410940 | marks the 16-bit writer for the lock |
-| 0x00410660 | printf of the video code, which the release build drops |
-| 0x009934A0 | the wait: the rest of each picture's 40 ms. The game's own keeps a core busy; C2's `sub_00415140` in its `port.c` is the pattern |
-| 0x004D6C80, 0x00965AC0 | the sums of `--check` |
-
-Best is to move those that only touch the game's memory into one file for both hosts (say `src/runtime/game.c`), so that they are written once; then
-run the Windows tests again. Also needed: `fixes_start` and `fix_text` (wrong numbers in the archives, corrected in `ReadFile`), the wheel as + and - through
-`GetKeyState`, the registry's values, several games at once (`shim_CreateMutexA`), `--check`, `--size`. The byte patches are in
-`tools/rebase.py` and come with the lift.
-
-**Keys.** The game uses F1 to F7, F9 (map) and F11 (camera) itself. On Windows ours are now Ctrl+F9 to Ctrl+F12 (`PRESENT_KEY_CTRL`). `win32hle` takes the
-plain F9 to F12 (`picture_key` in `apphost.c`; F11 and F12 in `screen.c`): **give all four to the game**, with a switch the port sets, and take their
-names out of the menu. Ours have Mac keys already: Cmd+comma (settings), Ctrl+Cmd+F (full screen), and the top bar has scaling and colour. macOS itself keeps F11 for
-"Show Desktop" unless the user changes that in System Settings; say so in the README.
-
-## Steps, each with its check
-
-1. **Lift.** `rebase.py`, `catalog.py`, `run_lift.py`. 48,216 functions, 0 errors, C the same as the PC's but for line ends.
-2. **Link.** `mac/port.c`, `mac/macport.json`, `build-mac.sh` from C2; `d3d8.c` with only what the start needs. Also the first compile of the changed
-   `dplay4/dp4hle.c` (16-bit names, `IDirectPlay4`): never compiled so far. Check: census empty, dry run without an unresolved import.
-3. **Two movies and the main menu**, hidden. Check: picture beside one of Windows (`--native`).
-4. **A mission**, Stalingrad 1 at 800x600, then 1920x1080; then the eleven saves. Check: no fault; pictures beside the PC's: snow, water in a harbour, the
-   green view of an enemy, shadows, the train.
-5. **The tutorial's rooms**: transforms, depth, culling.
-6. **Sound**: effects, then voices and music (Vorbis), movies. Check: `audio_meter`, then the user's ear.
-7. **Mouse and keys**: all four edges in a window and in full screen, the wheel, F9 and F11 in the game, Ctrl+S and Ctrl+L. By script, then by the user.
-8. **Mac with Mac.** DirectPlay alone (`dp4posix`), then a match with `--check`: 0 turns different in at least 500.
-9. **Mac with Windows, both ways**: under Wine or CrossOver first, C2's `tools/mac_drive.py`. Then the user's PC, in both roles. Our
-   Windows build and the original code (`--native`), DirectPlay ours and Microsoft's.
-10. **The app**: `build-mac.sh --smoke`, played by hand by the user. Then README, `.recomp.json`, the table in `CLAUDE.md`.
-
-Before each step measure, afterwards write down what was found here, and only what was seen.
-
-Tests to take along: `tools/one.sh` (one hidden run), `keys.sh`, `net1.sh` and `pair.sh` (a match with orders and sums compared) hold the places to click in the
-menus. They are for Git Bash; what matters is the lines for `--control`, which the Mac's `apphost.c` understands for the most part (`ckey` and
-`hold` to be looked at).
+| Functions | What | Where |
+|---|---|---|
+| 0x00565900, 0x00565950, 0x005659A0, 0x005659E0, 0x00565A40 | the size of a mission's picture | `wide.c` |
+| 0x006C87C0, 0x00485570, 0x0067E3B0 | zoom held so that the map fills the picture, between two levels too | `wide.c` |
+| 0x004A7DB0 (calls 0x004A7C30, 0x0041BE40, 0x004A4F30) | the moving train's landscape | `wide.c` |
+| 0x004EBCC0, 0x004EC180, 0x0041DEB0 | a mission's title in the middle, and the black at its end | `wide.c` |
+| 0x005FAC00, 0x005FB810, 0x005FBAE0, 0x0045C250, 0x00975180 | hints, manual, "HELP" and "CLOSE" | `wide.c` |
+| 0x00410940 | marks the 16-bit writer for the lock | `port.c` |
+| 0x00410660 | printf of the video code, which the release build drops | `port.c` |
+| 0x009934A0 | the wait: the rest of each picture's 40 ms, slept | `port.c` |
+| 0x004D6C80, 0x00965AC0 | the sums of `--check` | `port.c` |
 
 ## Known traps
 
-From C2, solved in our copy of the toolkit; do not take them out:
+From Commandos 2, solved in our copy of the toolkit; do not take them out:
 
 - `fp_st0_to_i64`: numbers too big for an integer come out differently on Apple silicon.
 - `-ffp-contract=off` and `RECOMP_X87_MATH` (`x87math.c`): without them two players' games part. Both are in `CMakeLists.txt`, the second on Windows too.
-- `hle_set_full_window`: without it the mouse is lost outside the window's first size. Here the full screen comes from Direct3D 8, so
-  **`d3d8.c` must call it** at creation and at every `Reset`.
-- `hle_screen_at_once` was for a pointer drawn on the primary. Here the pointer is part of the picture: probably not needed.
+- `hle_set_full_window`: without it the mouse is lost outside the window's first size. The full screen comes from Direct3D 8 here, so `d3d8.c` calls it at
+  creation and at every `Reset`.
 
 This game's own:
 
 - **The x87 control word.** `CreateDevice` without FPU_PRESERVE sets 24 bits (0x027F becomes 0x007F), but the original code is back at 0x027F by the first
   `Present`. So 53 bits, plain doubles, are right: do not imitate the 24.
-- One turn of the network game is one picture of 40 ms: a Mac that cannot keep that slows both. The moving train took 35 of the 40 ms on the PC.
-- The Windows build must be of the same day as the Mac's for step 9: a change in `rebase.py` or in the wraps on one side only can part the two.
+- One turn of the network game is one picture of 40 ms: a Mac that cannot keep that slows both.
+- For a network game the Windows build must be made from the same source as the Mac's: a change in `rebase.py` or in the wraps on one side only can part the two.
 - The menus are 800x600 and stay so.
+- **Building with several files at a time fills a small disk**: each takes gigabytes of memory, and macOS lends itself more from its own disk. With less than 4 GB
+  free there `build-mac.sh` builds two at a time.
 
-## First words for the session on the Mac
+## To try by hand
 
-> Read CLAUDE.md, docs/plan.md and docs/mac.md, and start with step 1 of docs/mac.md.
+1. Start the app, watch the two films, listen: music, voices, shots, the sound of the films.
+2. Cmd+comma, Mission picture, 1920 x 1080, start the app again, play Stalingrad 1 for some minutes. Mouse at all four edges, the wheel, right and left button.
+3. F9 (map) and F11 (camera; macOS keeps F11 for "Show Desktop" unless that is switched off). Ctrl+Cmd+F, Ctrl+Cmd, the top bar.
+4. Quicksave, quit, start, quickload. A save made on the PC, copied to `~/Library/Application Support/Commandos 3 - Destination Berlin/Output`.
+5. A mission to its end.
+6. A network game with a PC, each as the host once. Both start with `--check` if something seems to part.

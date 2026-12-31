@@ -45,6 +45,12 @@ uint32_t hle_get_last_error(void) { return g_last_error; }
 static void k_GetLastError(void)      { RET(g_last_error, 0); }
 static void k_SetLastError(void)      { g_last_error = A32(0); RETV(1); }
 static void k_OutputDebugStringA(void){ fprintf(stderr, "[guest] %s", ASTR(0) ? ASTR(0) : ""); RETV(1); }
+static void k_OutputDebugStringW(void) {
+    fprintf(stderr, "[guest] ");
+    for (uint32_t p = A32(0); p && MEM16(p); p += 2) fputc(MEM16(p) < 0x80 ? MEM16(p) : '?', stderr);
+    RETV(1);
+}
+static void k_DisableThreadLibraryCalls(void) { RET(1, 1); }   /* a lifted DLL is told of its own start only */
 
 /* --- process --- */
 int hle_exe_path(char *out, size_t n) {
@@ -740,7 +746,8 @@ const win32hle_shim win32hle_kernel32[] = {
     { "SleepEx",            k_SleepEx },
     { "GetLastError",       k_GetLastError },
     { "SetLastError",       k_SetLastError },
-    { "OutputDebugStringA", k_OutputDebugStringA },
+    { "OutputDebugStringA", k_OutputDebugStringA }, { "OutputDebugStringW", k_OutputDebugStringW },
+    { "DisableThreadLibraryCalls", k_DisableThreadLibraryCalls },
     { "lstrlenA",           k_lstrlenA },
     { "lstrlenW",           k_lstrlenW },
     { "lstrcpyA",           k_lstrcpyA },

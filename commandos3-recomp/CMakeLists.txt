@@ -11,7 +11,7 @@ project(commandos3 C)
 
 if(NOT WIN32)
   # macOS (Apple silicon or Intel) and Linux: the same lifted C on pcrecomp's
-  # win32hle, no Windows and no Wine. mac/port.c is the whole host
+  # win32hle, no Windows and no Wine. mac/port.c and mac/wide.c are the whole host
   # (pcrecomp/docs/MACOS.md):
   #   python3 -I ../pcrecomp/tools/macport/macport.py build .
   set(PCRECOMP "${CMAKE_SOURCE_DIR}/../pcrecomp" CACHE PATH "pcrecomp checkout")
@@ -25,11 +25,14 @@ if(NOT WIN32)
   # whole mission itself, so a Mac has to get a PC's results to the last bit.
   add_compile_options(-ffp-contract=off)
   include(${PCRECOMP}/cmake/pcrecomp_hle.cmake)
-  pcrecomp_hle_executable(commandos3 SOURCES mac/port.c
+  pcrecomp_hle_executable(commandos3 SOURCES mac/port.c mac/wide.c
     ${PCRECOMP}/runtime/dplay4/dp4.c                 # DirectPlay 4 of our own
     ${PCRECOMP}/runtime/dplay4/dp4hle.c
     ${PCRECOMP}/runtime/recomp32/x87math.c
-    DEFINES RECOMP_X87_MATH)                         # sin, cos, atan2: a PC's to the last bit, too
+    DEFINES RECOMP_X87_MATH                          # sin, cos, atan2: a PC's to the last bit, too
+            # The x87 stack as a pointer, and what a function pushes in registers: the same numbers
+            # sooner. The game unpacks a second of music at once, 41 ms of a picture's 40 before.
+            RECOMP_X87_RING RECOMP_X87_LOCAL)
   return()
 endif()
 

@@ -51,5 +51,9 @@ extern int (*hle_dd_blit_hook)(surf_t *d, int dl, int dt, int dr, int db, surf_t
 extern const uint8_t *(*hle_dd_frame_hook)(surf_t *primary);   /* NULL: the primary's own pixels */
 /* Tell the presenter a surface changed (it shows the primary). */
 void hle_dd_mark(surf_t *s);
+/* Direct3D 8's (d3d8.c): this surface is the primary from now on (NULL:
+ * none), and the display's mode. */
+void hle_dd_show(surf_t *front);
+void hle_dd_set_mode(int w, int h, int bpp);
 
 #endif

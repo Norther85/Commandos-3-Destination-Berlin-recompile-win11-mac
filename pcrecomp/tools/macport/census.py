@@ -50,13 +50,14 @@ MIDDLEWARE = {
     'ir50_32.dll': ('Indeo 5 codec', 'a VfW codec: ffmpeg decodes Indeo 5'),
     'ir41_32.dll': ('Indeo 4 codec', 'a VfW codec: ffmpeg decodes Indeo 4'),
     'ir32_32.dll': ('Indeo 3 codec', 'a VfW codec: ffmpeg decodes Indeo 3'),
-    'msvcrt.dll': ('the MSVC C runtime, as a DLL', 'not in win32hle: lift msvcrt.dll with the game, or answer the CRT'),
+    'msvcrt.dll': ('the MSVC C runtime, as a DLL', "win32hle/msvcrt.c: only what a game's own DLL wanted (Vorbis); for more, "
+                   "The Longest Journey's port has a whole one"),
     'msvcrt20.dll': ('the MSVC 2.0 C runtime', 'not in win32hle'),
     'msvcp60.dll': ('the MSVC C++ library', 'not in win32hle: lift it with the game'),
     'mfc42.dll': ('MFC 4.2', 'not in win32hle: lift it with the game'),
     'glide2x.dll': ('3dfx Glide 2', 'not in win32hle'),
     'glide3x.dll': ('3dfx Glide 3', 'not in win32hle'),
-    'dplayx.dll': ('DirectPlay', 'not in win32hle'),
+    'dplayx.dll': ('DirectPlay', 'version 4: runtime/dplay4 (dp4hle.c); the port registers it'),
     'dplay.dll': ('DirectPlay 1', 'not in win32hle'),
 }
 WINSOCK = {'wsock32.dll': 'wsock32', 'ws2_32.dll': 'wsock32'}
@@ -149,6 +150,9 @@ def shim_names(files):
                 names.add(e.group(2))
             for e in re.finditer(r'\{\s*"([^"]+)"\s*,\s*[A-Za-z_]\w*', body):
                 names.add(e.group(1))
+    for path in files:                                # variables: win32hle/msvcrt.c, hle_msvcrt_data
+        if os.path.basename(path) == 'msvcrt.c':
+            names.update(re.findall(r'strcmp\(name, "(\w+)"\)', open(path, encoding='latin-1').read()))
     return names, ordinals
 
 
@@ -192,7 +196,8 @@ def scan(exe, extra_shims):
                     n = imp.name.decode('latin-1')
                 else:
                     n = ordinals.get(imp.ordinal, '#%d' % imp.ordinal) if low in WINSOCK else '#%d' % imp.ordinal
-                entries.append({'name': n, 'answered': n in names})
+                # by number the tables have it as the loader asks for it: "dsound.dll#1"
+                entries.append({'name': n, 'answered': n in names or low + n in names})
             mod['imports'][dname] = entries
             if low not in SYSTEM:
                 local = find_in(folder, dname)

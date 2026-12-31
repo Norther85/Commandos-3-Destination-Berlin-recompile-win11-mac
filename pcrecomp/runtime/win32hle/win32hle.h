@@ -377,6 +377,11 @@ extern const win32hle_shim win32hle_ole32[];          /* OLE32 + OLEAUT32 */
 extern const win32hle_shim win32hle_storage[];        /* structured storage: compound files */
 extern const win32hle_shim win32hle_dsound[];         /* DirectSound on SDL audio (dsound.c) */
 extern const win32hle_shim win32hle_ddraw[];          /* DirectDraw in software (ddraw.c) */
+extern const win32hle_shim win32hle_d3d8[];           /* Direct3D 8 (d3d8.c) */
+extern int hle_d3d8_lock16;                           /* a host's: 1 while game code runs that writes the 16-bit pixels it asked for into a locked back buffer */
+uint32_t hle_d3d8_format(uint32_t surface);           /* its D3DFORMAT; 0: not one of ours */
+extern const win32hle_shim win32hle_msvcrt[];         /* the little of MSVCRT a game's own DLL wants (msvcrt.c) */
+uint32_t hle_msvcrt_data(const char *name);           /* the address of a variable it exports; 0: none */
 extern const win32hle_shim win32hle_dinput[];         /* DirectInput: the system mouse and keyboard (dinput.c) */
 /* A game whose own pointer is to follow the window's: asked for each movement a
  * DirectInput mouse is about to report (axis 0 across, 1 down), it says how far
@@ -428,6 +433,7 @@ extern int hle_bink_version;                          /* the binkw32.dll the gam
 int  hle_screen_open(const char *title, int fullscreen, int headless);
 void hle_screen_pump(void);
 extern int (*hle_screen_key_hook)(int sdl_scancode, int down);   /* nonzero: the host took the key */
+extern int hle_screen_game_keys;                      /* 1: plain F9 to F12 are the game's (Commandos 3's map and camera), not the presenter's */
 /* Called on the window's thread at each pump, after the window's events, holding
  * the machine: a host polls what SDL has no events for here (a game controller
  * it turns into the mouse and keys, through hle_input_*). */
@@ -462,9 +468,10 @@ void hle_screen_confine(int on);           /* hold the mouse in the picture whil
 int  hle_screen_confines(void);
 void hle_screen_let_go(void);              /* let go of it until a click in the window, as Ctrl+Cmd does */
 int  hle_screen_to_game(int x, int y, int *gx, int *gy);   /* a point of the window in the game's pixels, held to the picture; 0: it was outside */
-int  hle_screen_pointer(int *x, int *y);   /* the desktop's pointer, from the window's corner in its points, wherever it is; 0: no window */
+int  hle_screen_pointer(int *x, int *y);   /* the desktop's pointer, from the window's corner in its points, wherever it is; 0: no window, or a test's that has no point yet */
 void hle_screen_point(int x, int y);       /* a test's: from now on as if the pointer were there */
 void hle_screen_tap(int down);             /* a test's: the left button, where hle_screen_point has put it */
+extern int hle_screen_tested;              /* 1: a test drives the window (--control), which then neither holds, moves nor listens to the desktop's pointer */
 void hle_screen_shown(const char *file);    /* the next picture as the window shows it, scaled and all, to a .bmp (a test's) */
 const char *hle_screen_settings(int *bars, int *fullscreen);   /* the scaling now; bars and fullscreen if asked */
 /* A popup menu over the picture, the kind the Windows presenter opens on F10:

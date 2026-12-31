@@ -278,7 +278,8 @@ static BOOL CALLBACK find_game_window(HWND w, LPARAM out) {
  * told once that it is active. */
 static WNDPROC g_active_proc;
 static int g_told_active;
-/* The mouse wheel zooms. The game knows no wheel, only its keys numpad + and - (ZOOM_IN, ZOOM_OUT in
+/* The mouse wheel zooms. The game itself uses the wheel in its 3D rooms alone, to turn them (DirectInput's);
+ * to zoom it has only its keys numpad + and - (ZOOM_IN, ZOOM_OUT in
  * its MAPEADOINPUT.MSB), so each notch is one press of them. Pressed and let go on a timer: a press
  * has to last over one of the game's 40 ms steps, and quick notches come one after the other.
  * The game asks GetKeyState for these two (shim_GetKeyState). Not DirectInput, GetAsyncKeyState or
@@ -1004,8 +1005,8 @@ static void net_line(const char* what, DWORD from, DWORD to, const void* data, D
     for (DWORD i = 0; b && i < n && i < 32; i++) sprintf(hex + 3 * i, "%02X ", b[i]);
     fprintf(stderr, "[net] %lu frame %u %s %lX to %lX: %lu bytes, %lX: %s\n", GetTickCount(), g_frames, what, from, to, n, hr, hex);
 }
-/* --check: are the players' missions still the same? The game can tell by itself, as Commandos 2, but it is switched off
- * (USAR_COMPROBACION_CRC in COMM3.CFG, the byte at [0x00C250D0]+0xA0): each turn it sums up where everybody is (0x004D8640),
+/* --check: are the players' missions still the same? The game can tell by itself, as Commandos 2, unless that is switched off
+ * (USAR_COMPROBACION_CRC in COMM3.CFG, the byte at [0x00C250D0]+0xA0; 1 from the first start on): each turn it sums up where everybody is (0x004D8640),
  * sends that as SEND_CRC (0x24: turn +1, sum +5, 0 at +9; 0x004D6C80) and compares what comes (0x004D42B7). The byte is on only
  * while the game works on a turn, or it would be saved with the settings: net_receive sets it, the message loop puts it back.
  * The messages of a turn travel packed together (0x31, zlib), so the sums are taken inside the game and not from DirectPlay.

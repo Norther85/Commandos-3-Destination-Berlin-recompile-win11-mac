@@ -16,7 +16,7 @@ if [ "$(uname -s)" = Darwin ] || [ "${HLE_BASED:-0}" = 1 ]; then
   ARCH=${HLE_MEM_BASE:+-DRECOMP_MEM_BASE=$HLE_MEM_BASE}
   LIBS=$(pkg-config --cflags --libs sdl2 SDL2_ttf)
   if [ "$(uname -s)" = Darwin ]; then
-    CORE="$CORE screen_fsr.m menubar.m"
+    CORE="$CORE screen_fsr.m menubar.m d3d_metal.m"
     LIBS="$LIBS -framework Metal -framework QuartzCore -framework AppKit"
   fi
   TMP=$TMP/hle-based

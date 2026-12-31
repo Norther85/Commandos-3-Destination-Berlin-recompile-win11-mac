@@ -27,6 +27,7 @@ typedef struct {
     int zenable, zwrite, zfunc;
     int alphatest, alphafunc; float alpharef;
     int blend, srcblend, dstblend;
+    int blendop;                         /* Direct3D 8's: 0, 1 add, 2 subtract, 3 the other way round, 4 min, 5 max */
     int colorkey;
     int fog; float fog_r, fog_g, fog_b;
     int specular;
@@ -37,6 +38,16 @@ typedef struct {
     int colorop, colorarg1, colorarg2;
     int alphaop, alphaarg1, alphaarg2;
     float tfactor[4];
+    /* Direct3D 7's (d3d7.c), for a renderer's draw() (d3d_gpu.h): a second
+     * texture stage, each stage's filters and addressing, the z bias. */
+    int v7;
+    surf_t *tex1;
+    int colorop1, colorarg1_1, colorarg2_1, alphaop1, alphaarg1_1, alphaarg2_1;
+    int filter[2][3];                    /* per stage: mag, min, mip (D3DTSS_MAG/MIN/MIPFILTER) */
+    int address[2][2];                   /* per stage: u, v (1 wrap, 2 mirror, 3 clamp, 4 border) */
+    int anisotropy[2], maxmip[2];
+    float lodbias[2];
+    float zbias;                         /* D3DRENDERSTATE_ZBIAS, 0..16 */
 } rstate_t;
 
 /* Before drawing with a state: decode the target's format and bring the

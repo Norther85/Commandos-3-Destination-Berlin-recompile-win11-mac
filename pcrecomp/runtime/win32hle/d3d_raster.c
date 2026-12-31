@@ -53,6 +53,10 @@ static inline void put_raw(surf_t *s, int x, int y, uint32_t v) {
 }
 static void unpack(const surf_t *s, uint32_t v, float out[4]) {
     uint32_t r, g, b, a;
+    if (s->bpp == 8 && s->pf_flags & 2) {                /* DDPF_ALPHA: alpha alone (Direct3D 8's A8) */
+        out[0] = out[1] = out[2] = 0, out[3] = (float)v / 255.f;
+        return;
+    }
     if (s->bpp == 8) {                                   /* through the palette */
         uint32_t e = s->palette ? MEM32(MEM32(s->palette + 8) + 4u * v) : v * 0x010101u;
         out[0] = (float)(e & 0xFF) / 255.f, out[1] = (float)((e >> 8) & 0xFF) / 255.f;
@@ -255,7 +259,17 @@ static void shade(const rstate_t *st, int x, int y, float z, const float att[12]
         factor(st->dstblend, col, d, df);
         if (st->srcblend == 12) for (int i = 0; i < 4; i++) df[i] = 1 - col[3];   /* BOTHSRCALPHA */
         if (st->srcblend == 13) for (int i = 0; i < 4; i++) df[i] = col[3];
-        for (int i = 0; i < 4; i++) { col[i] = col[i] * sf[i] + d[i] * df[i]; if (col[i] > 1) col[i] = 1; }
+        for (int i = 0; i < 4; i++) {
+            float s = col[i] * sf[i], t2 = d[i] * df[i];
+            switch (st->blendop) {                       /* Direct3D 8's BLENDOP; min and max go without the factors */
+            case 2: s -= t2; break;
+            case 3: s = t2 - s; break;
+            case 4: s = col[i] < d[i] ? col[i] : d[i]; break;
+            case 5: s = col[i] > d[i] ? col[i] : d[i]; break;
+            default: s += t2; break;
+            }
+            col[i] = s < 0 ? 0 : s > 1 ? 1 : s;
+        }
     }
     put_raw(t, x, y, fmt_pack(&st->tfmt, col));
     if (zp) *zp = (uint16_t)z;

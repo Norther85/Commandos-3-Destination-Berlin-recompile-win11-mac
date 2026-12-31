@@ -147,6 +147,69 @@ static const char *g_src =
 "    float4 c;\n"
 "    for (int i = 0; i < 4; i++) c[i] = k.bits[i] ? float((v >> k.sh[i]) & ((1u << k.bits[i]) - 1)) / float((1u << k.bits[i]) - 1) : 1.0f;\n"
 "    t.write(c, g);\n"
+"}\n"
+/* Direct3D 7's draws (d3d7.c): vertices in clip space, two texture stages
+ * sampled through samplers (mipmaps, filtering, addressing), the stage
+ * operations as DirectX 7 has them. */
+"struct V7 { packed_float4 p; packed_float4 dif; packed_float4 spec; packed_float2 uv0; packed_float2 uv1; };\n"
+"struct VO7 { float4 pos [[position]]; float4 dif; float4 spec; float2 uv0; float2 uv1; float psize [[point_size]]; };\n"
+"vertex VO7 vs7(uint vid [[vertex_id]], const device V7 *v [[buffer(0)]], constant float4 &k [[buffer(2)]]) {\n"
+"    V7 g = v[vid];\n"
+"    VO7 o;\n"
+"    o.pos = float4(g.p);\n"
+"    o.pos.z -= k.x * o.pos.w;\n"
+"    o.dif = float4(g.dif), o.spec = float4(g.spec), o.uv0 = float2(g.uv0), o.uv1 = float2(g.uv1), o.psize = 1;\n"
+"    return o;\n"
+"}\n"
+/* s: colorop, arg1, arg2, has a texture; a: alphaop, arg1, arg2, colour key;
+ * m: alphatest, alphafunc, specular, fog; fogc.w: alpharef; bias: lod biases */
+"struct U7 { int4 s0; int4 a0; int4 s1; int4 a1; int4 m; float4 tf; float4 fogc; float4 bias; };\n"
+"static float4 a7(int a, float4 cur, float4 tex, float4 dif, float4 spec, float4 tf) {\n"
+"    float4 o;\n"
+"    switch (a & 0xF) { case 0: o = dif; break; case 2: o = tex; break; case 3: o = tf; break; case 4: o = spec; break; default: o = cur; }\n"
+"    if (a & 0x10) o = 1 - o;\n"
+"    if (a & 0x20) o = float4(o.w);\n"
+"    return o;\n"
+"}\n"
+"static float4 op7(int op, float4 x, float4 y, float4 dif, float4 tex, float4 cur, float4 tf) {\n"
+"    switch (op) {\n"
+"    case 2: return x; case 3: return y; case 4: return x * y;\n"
+"    case 5: return saturate(x * y * 2); case 6: return saturate(x * y * 4);\n"
+"    case 7: return saturate(x + y); case 8: return saturate(x + y - 0.5f); case 9: return saturate((x + y - 0.5f) * 2);\n"
+"    case 10: return saturate(x - y); case 11: return saturate(x + y - x * y);\n"
+"    case 12: return mix(y, x, dif.w); case 13: return mix(y, x, tex.w); case 14: return mix(y, x, tf.w);\n"
+"    case 15: return saturate(x + y * (1 - tex.w)); case 16: return mix(y, x, cur.w);\n"
+"    case 18: return float4(saturate(x.xyz + x.w * y.xyz), x.w);\n"
+"    case 19: return float4(saturate(x.xyz * y.xyz + x.w), x.w);\n"
+"    case 20: return float4(saturate((1 - x.w) * y.xyz + x.xyz), x.w);\n"
+"    case 21: return float4(saturate((1 - x.xyz) * y.xyz + x.w), x.w);\n"
+"    case 24: return float4(saturate(4 * dot(x.xyz - 0.5f, y.xyz - 0.5f)));\n"
+"    default: return x;\n"
+"    }\n"
+"}\n"
+"static float4 stage7(int4 c, int4 a, float4 cur, float4 tex, float4 dif, float4 spec, float4 tf) {\n"
+"    float4 rc = op7(c.x, a7(c.y, cur, tex, dif, spec, tf), a7(c.z, cur, tex, dif, spec, tf), dif, tex, cur, tf);\n"
+"    float ra = a.x == 1 ? cur.w : op7(a.x, a7(a.y, cur, tex, dif, spec, tf), a7(a.z, cur, tex, dif, spec, tf), dif, tex, cur, tf).w;\n"
+"    return float4(rc.xyz, ra);\n"
+"}\n"
+"fragment float4 fs7(VO7 in [[stage_in]], constant U7 &u [[buffer(0)]],\n"
+"                    texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]],\n"
+"                    sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]]) {\n"
+"    float4 dif = in.dif, spec = in.spec, cur = dif;\n"
+"    if (u.s0.x != 1) {\n"
+"        float4 x0 = u.s0.w != 0 ? t0.sample(s0, in.uv0, bias(u.bias.x)) : float4(1);\n"
+"        if (u.a0.w != 0 && x0.w < 0.5f) discard_fragment();\n"
+"        cur = stage7(u.s0, u.a0, dif, x0, dif, spec, u.tf);\n"
+"        if (u.s1.x != 1) {\n"
+"            float4 x1 = u.s1.w != 0 ? t1.sample(s1, in.uv1, bias(u.bias.y)) : float4(1);\n"
+"            if (u.a1.w != 0 && x1.w < 0.5f) discard_fragment();\n"
+"            cur = stage7(u.s1, u.a1, cur, x1, dif, spec, u.tf);\n"
+"        }\n"
+"    }\n"
+"    if (u.m.x != 0 && !cmp(u.m.y, cur.w * 255, u.fogc.w)) discard_fragment();\n"
+"    if (u.m.z != 0) cur.xyz = min(cur.xyz + spec.xyz, float3(1));\n"
+"    if (u.m.w != 0) { float f = clamp(spec.w, 0.0f, 1.0f); cur.xyz = mix(u.fogc.xyz, cur.xyz, f); }\n"
+"    return cur;\n"
 "}\n";
 
 /* ---- what this side keeps ---- */
@@ -154,6 +217,7 @@ typedef struct { float p[4], dif[4], spec[4], uv[2]; } gv_t;            /* the s
 typedef struct { int32_t a[4], b[4], c[4], d[4]; float tf[4], fogc[4]; } gu_t;   /* ...and U */
 typedef struct { uint32_t dim[4], sh[4], bits[4]; } gpk_t;               /* ...and PK */
 typedef struct { int32_t d[4], s[4]; uint32_t key[4], sh[4], bits[4]; } gbu_t;   /* ...and BU */
+typedef struct { int32_t s0[4], a0[4], s1[4], a1[4], m[4]; float tf[4], fogc[4], bias[4]; } gu7_t;   /* ...and U7 */
 
 /* A surface on the GPU: as a render target (colour), a z-buffer (depth), or
  * a texture (tex and its colour key). */
@@ -169,14 +233,19 @@ typedef struct {
     uint32_t epoch;                      /* passes begun on it */
     id<MTLCommandBuffer> pending;        /* a download under way, of the colour as it was at epoch... */
     uint32_t pending_epoch;              /* ...this */
+    id<MTLTexture> tex7;                 /* Direct3D 7's: the texture with its mipmaps, as BGRA */
+    uint32_t tex7_gen[16];               /* each level's gen it holds */
+    uint64_t read[64];                 /* a big texture: which of its 64x64 fields the draws of command buffer `read_in` have read */
+    uint32_t read_in;
 } grec_t;
 
 static id<MTLDevice> g_dev;
 static id<MTLCommandQueue> g_q;
-static id<MTLRenderPipelineState> g_clear_pipe[2][2][2];          /* [depth?][colour?][alpha?] */
+static id<MTLRenderPipelineState> g_clear_pipe[3][2][2];          /* [depth_of][colour?][alpha?] */
 static id<MTLComputePipelineState> g_pack, g_unpack;
-static id<MTLFunction> g_vs, g_fs, g_fs_clear, g_fs_blit;
-static id<MTLRenderPipelineState> g_blit_pipe[2][2];              /* [depth?][alpha?] */
+static id<MTLFunction> g_vs, g_fs, g_fs_clear, g_fs_blit, g_vs7, g_fs7;
+static NSMutableDictionary *g_samplers;                           /* Direct3D 7's sampler states, by key */
+static id<MTLRenderPipelineState> g_blit_pipe[3][2];              /* [depth_of][alpha?] */
 static id<MTLDepthStencilState> g_ds[2][2][9];                    /* [enabled][write][func] */
 static id<MTLTexture> g_blank, g_blank_key;                       /* bound when a draw has no texture */
 static NSMutableDictionary *g_pipes;                              /* blend key -> pipeline */
@@ -184,6 +253,10 @@ static NSMutableDictionary *g_pipes;                              /* blend key -
 static id<MTLCommandBuffer> g_cb;                                 /* being filled */
 static id<MTLCommandBuffer> g_last;                               /* the last committed */
 static id<MTLRenderCommandEncoder> g_enc;
+static id<MTLBlitCommandEncoder> g_up;                            /* textures' changed rectangles on their way; no pass is open then */
+static id<MTLCommandBuffer> g_first;                              /* goes before g_cb: rectangles nothing in g_cb has read before */
+static id<MTLBlitCommandEncoder> g_first_up;
+static uint32_t g_serial = 1;                                     /* counts the command buffers */
 static surf_t *g_ts, *g_zs;                                       /* the pass's target and z-buffer */
 
 static grec_t **g_dirty;
@@ -206,6 +279,7 @@ static uint32_t g_bstart, g_bcount;
 
 static int g_trace = -1;
 static int trace(void) { if (g_trace < 0) g_trace = getenv("HLE_METALTRACE") != NULL; return g_trace; }
+static struct { int passes, draws, pieces, between, whole; double whole_mb; } g_n;   /* of the picture being drawn, for the trace */
 
 /* ---- records ---- */
 static grec_t *rec(surf_t *s) {
@@ -219,6 +293,7 @@ static grec_t *rec(surf_t *s) {
 static void rec_free(grec_t *r) {
     [r->pending release];
     [r->color release], [r->depth release], [r->tex release], [r->key release], [r->xfer release];
+    [r->tex7 release];
     free(r);
 }
 static void add_dirty(grec_t *r) {
@@ -253,6 +328,11 @@ static int fmt_of(const surf_t *s, gpk_t *k) {
     return 1;
 }
 static int has_alpha(const surf_t *s) { gpk_t k; return fmt_of(s, &k) && k.bits[3]; }
+/* A target's z-buffer: 0 none, 1 a float each, 2 made with 16 bits. The
+ * second really has 16 on the GPU too: finer ones tell apart what the game
+ * counts on being equal. */
+static int depth_of(const surf_t *t) { return !t->zbuf ? 0 : t->zbuf->bpp == 16 ? 2 : 1; }
+static MTLPixelFormat depth_format(int depth) { return depth == 2 ? MTLPixelFormatDepth16Unorm : MTLPixelFormatDepth32Float; }
 
 /* ---- command buffers ---- */
 static void end_pass(void);
@@ -263,6 +343,12 @@ static id<MTLCommandBuffer> cb(void) {
 static void commit(int wait) {
     end_pass();
     g_vb = nil;                                          /* it goes back to the pool with this command buffer */
+    if (g_first) {
+        [g_first_up endEncoding], [g_first_up release], g_first_up = nil;
+        [g_first commit], [g_first release], g_first = nil;
+        cb();                                            /* there is one after it, if an empty one: it holds the vertex buffers */
+    }
+    g_serial++;
     if (!g_cb) { if (wait && g_last) [g_last waitUntilCompleted]; return; }
     if (g_nused) {                                       /* the vertex buffers go back when the GPU is done */
         int n = g_nused;
@@ -323,7 +409,7 @@ static grec_t *zbuffer(surf_t *z) {
     grec_t *r = rec(z);
     if (!r->depth || (int)r->depth.width != z->w || (int)r->depth.height != z->h) {
         [r->depth release];
-        r->depth = new_tex(MTLPixelFormatDepth32Float, z->w, z->h, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+        r->depth = new_tex(depth_format(z->bpp == 16 ? 2 : 1), z->w, z->h, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
         r->depth_new = 1;
     }
     return r;
@@ -365,6 +451,7 @@ static grec_t *texture(surf_t *s) {
 /* ---- passes ---- */
 static void flush_batch(void);
 static void end_pass(void) {
+    if (g_up) [g_up endEncoding], [g_up release], g_up = nil;
     if (!g_enc) return;
     [g_enc endEncoding];
     [g_enc release];
@@ -392,7 +479,7 @@ static void begin_pass(surf_t *t, int whole) {
         zr->depth_new = 0;
     }
     g_enc = [[cb() renderCommandEncoderWithDescriptor:pd] retain];
-    r->epoch++;
+    r->epoch++, g_n.passes++;
     [g_enc setDepthClipMode:MTLDepthClipModeClamp];
     float size[2] = { (float)t->w, (float)t->h };
     [g_enc setVertexBytes:size length:sizeof size atIndex:1];
@@ -416,9 +503,10 @@ static MTLBlendFactor factor(int f) {
     default: return MTLBlendFactorOne;
     }
 }
-static id<MTLRenderPipelineState> make_pipe(id<MTLFunction> fs, int depth, int blend, int src, int dst, int write, int alpha) {
+static id<MTLRenderPipelineState> make_pipe_vs(id<MTLFunction> vs, id<MTLFunction> fs, int depth, int blend, int src, int dst,
+                                               int blendop, int write, int alpha) {
     MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
-    d.vertexFunction = g_vs, d.fragmentFunction = fs;
+    d.vertexFunction = vs, d.fragmentFunction = fs;
     d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     d.colorAttachments[0].writeMask = !write ? MTLColorWriteMaskNone
                                     : alpha ? MTLColorWriteMaskAll : MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
@@ -429,21 +517,27 @@ static id<MTLRenderPipelineState> make_pipe(id<MTLFunction> fs, int depth, int b
         d.colorAttachments[0].blendingEnabled = YES;
         d.colorAttachments[0].sourceRGBBlendFactor = d.colorAttachments[0].sourceAlphaBlendFactor = s;
         d.colorAttachments[0].destinationRGBBlendFactor = d.colorAttachments[0].destinationAlphaBlendFactor = t;
+        static const MTLBlendOperation ops[6] = { MTLBlendOperationAdd, MTLBlendOperationAdd, MTLBlendOperationSubtract,
+                                                  MTLBlendOperationReverseSubtract, MTLBlendOperationMin, MTLBlendOperationMax };
+        d.colorAttachments[0].rgbBlendOperation = d.colorAttachments[0].alphaBlendOperation = ops[blendop >= 0 && blendop < 6 ? blendop : 0];
     }
-    if (depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    if (depth) d.depthAttachmentPixelFormat = depth_format(depth);
     NSError *err = nil;
     id<MTLRenderPipelineState> p = [g_dev newRenderPipelineStateWithDescriptor:d error:&err];
     [d release];
     if (!p) fprintf(stderr, "[metal] a pipeline: %s\n", err ? err.localizedDescription.UTF8String : "?");
     return p;
 }
+static id<MTLRenderPipelineState> make_pipe(id<MTLFunction> fs, int depth, int blend, int src, int dst, int write, int alpha) {
+    return make_pipe_vs(g_vs, fs, depth, blend, src, dst, 0, write, alpha);
+}
 static id<MTLRenderPipelineState> pipe_for(const rstate_t *st) {
-    int depth = st->target->zbuf != NULL, alpha = has_alpha(st->target);
-    int blend = st->blend, src = blend ? st->srcblend : 0, dst = blend ? st->dstblend : 0;
-    NSNumber *key = @(depth | alpha << 1 | blend << 2 | src << 3 | dst << 8);
+    int depth = depth_of(st->target), alpha = has_alpha(st->target);
+    int blend = st->blend, src = blend ? st->srcblend : 0, dst = blend ? st->dstblend : 0, op = blend ? st->blendop : 0;
+    NSNumber *key = @(depth | alpha << 2 | blend << 3 | (src & 31) << 4 | (dst & 31) << 9 | (op & 7) << 14 | (st->v7 != 0) << 17);
     id<MTLRenderPipelineState> p = g_pipes[key];
     if (!p) {
-        p = make_pipe(g_fs, depth, blend, src, dst, 1, alpha);
+        p = make_pipe_vs(st->v7 ? g_vs7 : g_vs, st->v7 ? g_fs7 : g_fs, depth, blend, src, dst, op, 1, alpha);
         if (!p) return nil;
         g_pipes[key] = p;
         [p release];
@@ -462,10 +556,12 @@ static id<MTLDepthStencilState> make_ds(int enabled, int write, int func) {
     return s;
 }
 
-/* ---- vertices ---- */
-static gv_t *vspace(uint32_t n) {
-    uint32_t need = n * (uint32_t)sizeof(gv_t);
-    if (!g_vb || g_voff + need > VCHUNK) {
+/* ---- vertices ----
+ * Room for `need` bytes at a multiple of `align` in the chunk being filled
+ * (a new one when it is full, which ends the batch). */
+static uint32_t vroom(uint32_t need, uint32_t align) {
+    uint32_t off = (g_voff + align - 1) / align * align;
+    if (!g_vb || off + need > VCHUNK) {
         flush_batch();
         if (g_nused == 256) commit(0);
         id<MTLBuffer> b = nil;
@@ -474,11 +570,14 @@ static gv_t *vspace(uint32_t n) {
         pthread_mutex_unlock(&g_pool_mu);
         if (!b) b = [g_dev newBufferWithLength:VCHUNK options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
         g_used[g_nused++] = b;
-        g_vb = b, g_voff = 0;
+        g_vb = b, g_voff = 0, off = 0;
     }
-    gv_t *p = (gv_t *)((uint8_t *)g_vb.contents + g_voff);
-    g_voff += need;
-    return p;
+    g_voff = off + need;
+    return off;
+}
+static gv_t *vspace(uint32_t n) {
+    uint32_t off = vroom(n * (uint32_t)sizeof(gv_t), (uint32_t)sizeof(gv_t));
+    return (gv_t *)((uint8_t *)g_vb.contents + off);
 }
 static void put(gv_t *o, const rvert_t *v, const rvert_t *col) {
     o->p[0] = v->x, o->p[1] = v->y, o->p[2] = v->z, o->p[3] = v->rhw;
@@ -563,7 +662,7 @@ static void m_clear(surf_t *t, int l, int tp, int r, int b, uint32_t flags, uint
          * before it (flushed here first): it relies on staying in submission
          * order with them, as d3d_raster.c's clear follows its own queue. */
         flush_batch();
-        int depth = t->zbuf != NULL, colour = (flags & 1) != 0;
+        int depth = depth_of(t), colour = (flags & 1) != 0;
         if ((flags & 2) && !depth && !colour) return;
         begin_pass(t, colour && l == 0 && tp == 0 && r == t->w && b == t->h);
         int alpha = has_alpha(t);
@@ -589,6 +688,274 @@ static void m_clear(surf_t *t, int l, int tp, int r, int b, uint32_t flags, uint
         [g_enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:6];
     }
 }
+/* ---- Direct3D 7's draws ----
+ * A texture with every level of its mipmap chain, from the surfaces'
+ * pixels in whatever format they are, as BGRA; remade when any level's
+ * pixels change (draws queued with the old one keep it). A surface the GPU
+ * drew into and has the newer picture of is read as it is there. */
+static uint32_t *g_conv;
+static size_t g_conv_cap;
+/* The GPU's own format for a surface's pixels as they lie in memory, or 0:
+ * to_bgra's work then. (565 and 1555: Apple's GPUs have them, others not.)
+ * Alpha alone, DDPF_ALPHA with 8 bits (d3d8.c's A8), has its colours 0. */
+static MTLPixelFormat native7(const surf_t *s) {
+    static int apple = -1;
+    if (apple < 0) apple = [g_dev supportsFamily:MTLGPUFamilyApple1];
+    if (s->bpp == 8 && s->pf_flags & 2) return MTLPixelFormatA8Unorm;
+    if (s->ck_src || s->mip || !apple) return MTLPixelFormatInvalid;
+    if (s->bpp == 16 && s->rmask == 0xF800 && s->gmask == 0x07E0 && s->bmask == 0x1F) return MTLPixelFormatB5G6R5Unorm;
+    if (s->bpp == 16 && s->rmask == 0x7C00 && s->gmask == 0x03E0 && s->bmask == 0x1F && s->amask == 0x8000) return MTLPixelFormatBGR5A1Unorm;
+    if (s->bpp == 32 && s->rmask == 0xFF0000 && s->gmask == 0xFF00 && s->bmask == 0xFF && s->amask == 0xFF000000u) return MTLPixelFormatBGRA8Unorm;
+    return MTLPixelFormatInvalid;
+}
+static void to_bgra(const surf_t *s, uint32_t *out) {
+    int w = s->w, h = s->h;
+    if (s->bpp == 8 && s->pf_flags & 2) {                /* DDPF_ALPHA: alpha alone */
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) out[(size_t)y * (size_t)w + (size_t)x] = (uint32_t)s->px[(size_t)y * (size_t)s->pitch + (size_t)x] << 24;
+        return;
+    }
+    if (s->bpp == 8) {                                   /* palettised: through the palette, if there is one */
+        const uint32_t *pal = s->palette ? (const uint32_t *)hle_ptr(MEM32(s->palette + 8)) : NULL;
+        for (int y = 0; y < h; y++) {
+            const uint8_t *row = s->px + (size_t)y * (size_t)s->pitch;
+            for (int x = 0; x < w; x++) {
+                uint32_t e = pal ? pal[row[x]] : (uint32_t)row[x] * 0x010101u;   /* PALETTEENTRY: r, g, b, flags */
+                uint32_t c = 0xFF000000u | (e & 0xFF) << 16 | (e & 0xFF00) | ((e >> 16) & 0xFF);
+                if (s->ck_src && row[x] >= s->ck_lo && row[x] <= s->ck_hi) c = 0;
+                out[(size_t)y * (size_t)w + (size_t)x] = c;
+            }
+        }
+        return;
+    }
+    gpk_t k;
+    if (!fmt_of(s, &k)) { for (size_t i = 0; i < (size_t)w * (size_t)h; i++) out[i] = 0xFFFFFFFFu; return; }
+    uint32_t mask[4], mx[4];
+    for (int i = 0; i < 4; i++) mx[i] = k.bits[i] ? (1u << k.bits[i]) - 1 : 0, mask[i] = mx[i];
+    int argb32 = s->bpp == 32 && k.sh[0] == 16 && k.sh[1] == 8 && k.sh[2] == 0 && k.bits[0] == 8 && k.bits[1] == 8 && k.bits[2] == 8;
+    uint32_t lo = s->ck_lo, hi = s->ck_hi < s->ck_lo ? s->ck_lo : s->ck_hi;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *row = s->px + (size_t)y * (size_t)s->pitch;
+        uint32_t *o = out + (size_t)y * (size_t)w;
+        if (argb32 && !s->ck_src) {
+            const uint32_t *r32 = (const uint32_t *)(const void *)row;
+            if (k.bits[3] == 8 && k.sh[3] == 24) memcpy(o, r32, (size_t)w * 4);
+            else for (int x = 0; x < w; x++) o[x] = r32[x] | 0xFF000000u;
+            continue;
+        }
+        for (int x = 0; x < w; x++) {
+            uint32_t v = s->bpp == 16 ? ((const uint16_t *)(const void *)row)[x] : ((const uint32_t *)(const void *)row)[x];
+            if (s->ck_src && v >= lo && v <= hi) { o[x] = 0; continue; }
+            uint32_t c[4];
+            for (int i = 0; i < 4; i++)
+                c[i] = mx[i] ? (((v >> k.sh[i]) & mask[i]) * 255u + mx[i] / 2) / mx[i] : (i == 3 ? 255u : 0u);
+            o[x] = c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2];
+        }
+    }
+}
+static id<MTLTexture> texture7(surf_t *s) {
+    grec_t *r = rec(s);
+    if (r->color && r->dirty) return r->color;
+    int levels = 1;
+    for (surf_t *m = s; m->mip && levels < 16; m = m->mip, levels++) {
+        surf_t *n = m->mip;
+        if (n->w != (m->w > 1 ? m->w / 2 : 1) || n->h != (m->h > 1 ? m->h / 2 : 1)) break;
+    }
+    int fresh = !r->tex7 || (int)r->tex7.width != s->w || (int)r->tex7.height != s->h || (int)r->tex7.mipmapLevelCount != levels;
+    if (!fresh) {
+        surf_t *m = s;
+        for (int i = 0; i < levels; i++, m = m->mip) if (r->tex7_gen[i] != m->gen) { fresh = 1; break; }
+        if (!fresh) return r->tex7;
+    }
+    MTLPixelFormat nat = native7(s);
+    g_n.whole++, g_n.whole_mb += (double)s->w * s->h * s->bpp / 8 / 1048576;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:nat ? nat : MTLPixelFormatBGRA8Unorm
+                                                                                  width:(NSUInteger)s->w height:(NSUInteger)s->h
+                                                                              mipmapped:levels > 1];
+    d.mipmapLevelCount = (NSUInteger)levels;
+    d.usage = MTLTextureUsageShaderRead, d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> t = [g_dev newTextureWithDescriptor:d];
+    if (!t) return nil;
+    if (nat) {
+        [t replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)s->w, (NSUInteger)s->h) mipmapLevel:0 withBytes:s->px
+             bytesPerRow:(NSUInteger)s->pitch];
+        [r->tex7 release];
+        r->tex7 = t, r->tex7_gen[0] = s->gen;
+        return t;
+    }
+    size_t need = (size_t)s->w * (size_t)s->h;
+    if (need > g_conv_cap) g_conv_cap = need, g_conv = (uint32_t *)realloc(g_conv, need * 4);
+    surf_t *m = s;
+    for (int i = 0; i < levels; i++, m = m->mip) {
+        to_bgra(m, g_conv);
+        [t replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)m->w, (NSUInteger)m->h) mipmapLevel:(NSUInteger)i
+               withBytes:g_conv bytesPerRow:(NSUInteger)m->w * 4];
+        r->tex7_gen[i] = m->gen;
+    }
+    [r->tex7 release];
+    r->tex7 = t;
+    return t;
+}
+/* ---- a big texture's fields ----
+ * A big texture is seen as 64x64 fields. A draw marks those it reads, by the
+ * bounds of its texture coordinates: a texel counts when its middle is
+ * inside, so the half texel a filter takes from the neighbour does not. */
+#define BIG(s) ((size_t)(s)->w * (size_t)(s)->h > 65536)
+static uint64_t field_bits(int a, int b, int size) {     /* texels a to b (without b) of `size` */
+    int f = size > 64 ? (size + 63) / 64 : 1, l = a / f, h = (b - 1) / f;
+    if (l > 63) l = 63;
+    if (h > 63) h = 63;
+    return (h - l == 63 ? ~0ull : (1ull << (h - l + 1)) - 1) << l;
+}
+static void read_marks(surf_t *s, int stage, const gvert_t *v, uint32_t nv) {
+    grec_t *g = rec(s);
+    if (g->read_in != g_serial) memset(g->read, 0, sizeof g->read), g->read_in = g_serial;
+    float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
+    for (uint32_t i = 0; i < nv; i++)
+        for (int k = 0; k < 2; k++) {
+            float c = v[i].uv[stage][k];
+            if (!(c >= 0 && c <= 1)) c = lo[k] = 0, hi[k] = 1;            /* it goes round, or is no number: all of it */
+            if (c < lo[k]) lo[k] = c;
+            if (c > hi[k]) hi[k] = c;
+        }
+    int n[2] = { s->w, s->h }, a[2], b[2];
+    for (int k = 0; k < 2; k++) {
+        a[k] = (int)(lo[k] * (float)n[k] + 0.49f), b[k] = (int)(hi[k] * (float)n[k] + 0.51f);
+        if (b[k] > n[k]) b[k] = n[k];
+        if (a[k] >= b[k]) a[k] = b[k] > 0 ? b[k] - 1 : 0, b[k] = a[k] + 1;
+    }
+    uint64_t row = field_bits(a[0], b[0], n[0]), rows = field_bits(a[1], b[1], n[1]);
+    for (int y = 0; y < 64; y++) if (rows >> y & 1) g->read[y] |= row;
+}
+static int was_read(const surf_t *s, const grec_t *g, int l, int t, int r, int b) {
+    if (g->read_in != g_serial) return 0;
+    uint64_t row = field_bits(l, r, s->w), rows = field_bits(t, b, s->h);
+    for (int y = 0; y < 64; y++) if ((rows >> y & 1) && (g->read[y] & row)) return 1;
+    return 0;
+}
+/* A rectangle of a surface changed in memory. Remade whole each time, a
+ * texture of 4096x4096 (Commandos 3's water) that gets some 36 small pieces a
+ * picture would cost more than the picture: of one that is up already, only
+ * the piece goes up. It goes before the whole command buffer when no draw in
+ * it has read that place yet; between the draws before and after it only when
+ * one has, for that ends the pass, and a pass begun again reads the whole
+ * target: 445 pieces, each followed by its draw, took the GPU 31 to 39 ms a
+ * picture of 1920x1080. A small texture is cheaper remade when next drawn with. */
+static void m_changed(surf_t *s, int l, int t, int r, int b) {
+    grec_t *g = (grec_t *)s->gpu;
+    int bytes = s->bpp / 8;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > s->w) r = s->w;
+    if (b > s->h) b = s->h;
+    size_t row = r > l ? (size_t)(r - l) * (size_t)bytes : 0, need = b > t ? row * (size_t)(b - t) : 0;
+    if (!g || !g->tex7 || g->tex7_gen[0] != s->gen || (g->color && g->dirty) || !native7(s) ||
+        !BIG(s) || need > VCHUNK / 4) { s->gen++; return; }
+    s->gen++, g->tex7_gen[0] = s->gen;
+    if (!need) return;
+    g_n.pieces++;
+    @autoreleasepool {
+        flush_batch();                                   /* its vertices must lie together in the memory taken next */
+        uint32_t off = vroom((uint32_t)need, 16);
+        for (int y = t; y < b; y++)
+            memcpy((uint8_t *)g_vb.contents + off + row * (size_t)(y - t), s->px + (size_t)y * (size_t)s->pitch + (size_t)(l * bytes), row);
+        id<MTLBlitCommandEncoder> up;
+        if (was_read(s, g, l, t, r, b)) {
+            if (g_enc) end_pass();
+            if (!g_up) g_up = [[cb() blitCommandEncoder] retain];
+            up = g_up, g_n.between++;
+        } else {
+            if (!g_first) g_first = [[g_q commandBuffer] retain], g_first_up = [[g_first blitCommandEncoder] retain];
+            up = g_first_up;
+        }
+        [up copyFromBuffer:g_vb sourceOffset:off sourceBytesPerRow:row sourceBytesPerImage:need
+                  sourceSize:MTLSizeMake((NSUInteger)(r - l), (NSUInteger)(b - t), 1) toTexture:g->tex7
+            destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake((NSUInteger)l, (NSUInteger)t, 0)];
+    }
+}
+/* Sampler states, by filters, addressing, anisotropy and top level. */
+static id<MTLSamplerState> sampler7(const rstate_t *st, int s, int mipmapped) {
+    int mag = st->filter[s][0] >= 2, min = st->filter[s][1] >= 2, mip = mipmapped ? st->filter[s][2] : 1;
+    int aniso = st->filter[s][1] == 3 || st->filter[s][0] == 5 ? (st->anisotropy[s] < 1 ? 1 : st->anisotropy[s] > 16 ? 16 : st->anisotropy[s]) : 1;
+    int au = st->address[s][0] & 7, av = st->address[s][1] & 7, top = mipmapped ? (st->maxmip[s] & 15) : 0;
+    if (mip < 1 || mip > 3) mip = 1;
+    NSNumber *key = @(mag | min << 1 | mip << 2 | au << 4 | av << 7 | aniso << 10 | top << 15);
+    id<MTLSamplerState> o = g_samplers[key];
+    if (o) return o;
+    static const MTLSamplerAddressMode am[8] = { MTLSamplerAddressModeRepeat, MTLSamplerAddressModeRepeat,
+        MTLSamplerAddressModeMirrorRepeat, MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeClampToZero,
+        MTLSamplerAddressModeMirrorClampToEdge, MTLSamplerAddressModeRepeat, MTLSamplerAddressModeRepeat };
+    MTLSamplerDescriptor *d = [[MTLSamplerDescriptor alloc] init];
+    d.magFilter = mag ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.minFilter = min ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.mipFilter = mip == 3 ? MTLSamplerMipFilterLinear : mip == 2 ? MTLSamplerMipFilterNearest : MTLSamplerMipFilterNotMipmapped;
+    d.sAddressMode = am[au], d.tAddressMode = am[av];
+    d.maxAnisotropy = (NSUInteger)aniso;
+    d.lodMinClamp = (float)top;
+    o = [g_dev newSamplerStateWithDescriptor:d];
+    [d release];
+    g_samplers[key] = o;
+    [o release];
+    return o;
+}
+static void m_draw(const rstate_t *st, int kind, const gvert_t *v, uint32_t nv, const uint32_t *idx, uint32_t ni) {
+    surf_t *t = st->target;
+    if (!t || !nv || !ni) return;
+    @autoreleasepool {
+        flush_batch();
+        uint32_t vbytes = (uint32_t)sizeof(gvert_t) * nv, ibytes = 4u * ni;
+        id<MTLBuffer> vbuf, ibuf, big = nil;
+        uint32_t voff, ioff;
+        if ((size_t)vbytes + ibytes + 32 > VCHUNK) {     /* bigger than a chunk: a buffer of its own */
+            ioff = (vbytes + 15) & ~15u;
+            big = [g_dev newBufferWithLength:(NSUInteger)ioff + ibytes options:MTLResourceStorageModeShared];
+            if (!big) return;
+            memcpy(big.contents, v, vbytes), memcpy((uint8_t *)big.contents + ioff, idx, ibytes);
+            vbuf = ibuf = big, voff = 0;
+        } else {
+            voff = vroom(vbytes, 16), vbuf = g_vb;
+            memcpy((uint8_t *)g_vb.contents + voff, v, vbytes);
+            ioff = vroom(ibytes, 16), ibuf = g_vb;
+            memcpy((uint8_t *)g_vb.contents + ioff, idx, ibytes);
+        }
+        id<MTLTexture> t0 = st->tex ? texture7(st->tex) : nil, t1 = st->tex1 ? texture7(st->tex1) : nil;
+        id<MTLRenderPipelineState> p = pipe_for(st);
+        if (!p) { [big release]; return; }
+        begin_pass(t, 0);
+        if (t0 && BIG(st->tex)) read_marks(st->tex, 0, v, nv);
+        if (t1 && BIG(st->tex1)) read_marks(st->tex1, 1, v, nv);
+        [g_enc setRenderPipelineState:p];
+        int zon = st->zenable && t->zbuf, zf = st->zfunc >= 1 && st->zfunc <= 8 ? st->zfunc : 8;
+        [g_enc setDepthStencilState:g_ds[zon][st->zwrite != 0][zf]];
+        MTLScissorRect sr = { (NSUInteger)st->clip_l, (NSUInteger)st->clip_t,
+                              (NSUInteger)(st->clip_r - st->clip_l), (NSUInteger)(st->clip_b - st->clip_t) };
+        [g_enc setScissorRect:sr];
+        float k[4] = { st->zbias * 2e-5f, 0, 0, 0 };
+        [g_enc setVertexBytes:k length:sizeof k atIndex:2];
+        gu7_t u;
+        memset(&u, 0, sizeof u);
+        u.s0[0] = st->colorop, u.s0[1] = st->colorarg1, u.s0[2] = st->colorarg2, u.s0[3] = t0 != nil;
+        u.a0[0] = st->alphaop, u.a0[1] = st->alphaarg1, u.a0[2] = st->alphaarg2, u.a0[3] = t0 && st->colorkey && st->tex->ck_src;
+        u.s1[0] = st->colorop1 ? st->colorop1 : 1, u.s1[1] = st->colorarg1_1, u.s1[2] = st->colorarg2_1, u.s1[3] = t1 != nil;
+        u.a1[0] = st->alphaop1 ? st->alphaop1 : 1, u.a1[1] = st->alphaarg1_1, u.a1[2] = st->alphaarg2_1;
+        u.a1[3] = t1 && st->colorkey && st->tex1->ck_src;
+        u.m[0] = st->alphatest, u.m[1] = st->alphafunc, u.m[2] = st->specular, u.m[3] = st->fog;
+        memcpy(u.tf, st->tfactor, sizeof u.tf);
+        u.fogc[0] = st->fog_r, u.fogc[1] = st->fog_g, u.fogc[2] = st->fog_b, u.fogc[3] = st->alpharef;
+        u.bias[0] = st->lodbias[0], u.bias[1] = st->lodbias[1];
+        [g_enc setFragmentBytes:&u length:sizeof u atIndex:0];
+        [g_enc setFragmentTexture:t0 ? t0 : g_blank atIndex:0];
+        [g_enc setFragmentTexture:t1 ? t1 : g_blank atIndex:1];
+        [g_enc setFragmentSamplerState:sampler7(st, 0, t0 && t0.mipmapLevelCount > 1) atIndex:0];
+        [g_enc setFragmentSamplerState:sampler7(st, 1, t1 && t1.mipmapLevelCount > 1) atIndex:1];
+        [g_enc setVertexBuffer:vbuf offset:voff atIndex:0];
+        MTLPrimitiveType pt = kind == 0 ? MTLPrimitiveTypeTriangle : kind == 1 ? MTLPrimitiveTypeLine : MTLPrimitiveTypePoint;
+        g_n.draws++;
+        [g_enc drawIndexedPrimitives:pt indexCount:ni indexType:MTLIndexTypeUInt32 indexBuffer:ibuf indexBufferOffset:ioff];
+        [big release];                                   /* the command buffer holds it while it needs it */
+    }
+}
+
 /* ---- down to memory ----
  * A download packs the colour into the record's buffer; when it is done the
  * buffer goes to the pixels in memory, and the record is clean unless a pass
@@ -710,6 +1077,37 @@ static void show_flip(grec_t *r) {
     }
     g_coming = i;
 }
+/* Direct3D 8's Present: the back buffer's picture into a buffer of the ring,
+ * and it is waited for. So it is on the screen as soon as it is drawn, not
+ * one picture (40 ms) later as with show_flip; the GPU needs a few ms. */
+static int m_present(surf_t *back, surf_t *front) {
+    @autoreleasepool {
+        flush_batch();
+        grec_t *r = (grec_t *)back->gpu;
+        gpk_t k;
+        if (!r || !r->dirty || !fmt_of(back, &k) || back->w != front->w || back->h != front->h || back->pitch != front->pitch) {
+            commit(0);
+            show_none();
+            return 0;
+        }
+        int i = g_show < 0 ? 0 : (g_show + 1) % RING;
+        NSUInteger n = (NSUInteger)back->pitch * (NSUInteger)back->h;
+        if (!g_ring[i] || g_ring[i].length < n) {
+            [g_ring[i] release];
+            g_ring[i] = [g_dev newBufferWithLength:n options:MTLResourceStorageModeShared];
+        }
+        end_pass();
+        dispatch(g_pack, r->color, g_ring[i], &k);
+        uint32_t t0 = hle_ticks_ms();
+        commit(1);
+        if (trace() && hle_ticks_ms() - t0 > 20)
+            fprintf(stderr, "[metal] Present waited %u ms, the GPU worked %.1f of them: %d passes, %d draws, %d pieces (%d between draws), %d whole textures of %.1f MB\n",
+                    hle_ticks_ms() - t0, (g_last.GPUEndTime - g_last.GPUStartTime) * 1000, g_n.passes, g_n.draws, g_n.pieces, g_n.between, g_n.whole, g_n.whole_mb);
+        memset(&g_n, 0, sizeof g_n);
+        g_show = i, g_show_s = front, g_show_new = 1, g_coming = -1, g_flip_ms = hle_ticks_ms();
+    }
+    return 1;
+}
 static void m_end_scene(surf_t *t) {
     @autoreleasepool {
         flush_batch();
@@ -727,7 +1125,9 @@ static void m_free(surf_t *s) {
     if (!r) return;
     forget_dirty(r);
     s->gpu = NULL;
-    @autoreleasepool {
+    /* A texture goes at once: the command buffers hold what they still draw
+     * with, and a game that lets go of hundreds would wait for each. */
+    if (r->color || r->depth) @autoreleasepool {
         if (g_ts == s || g_zs == s) end_pass();
         commit(1);                                       /* nothing in flight may still read it */
     }
@@ -768,7 +1168,7 @@ static int m_blit(surf_t *d, int dl, int dt, int dr, int db, surf_t *s, int sl, 
         /* An empty destination is no pass at all: nothing changes. */
         if ((dl > d->w || dt > d->h || dr < 0 || db < 0)) return 1;
         begin_pass(d, 0);
-        [g_enc setRenderPipelineState:g_blit_pipe[d->zbuf != NULL][has_alpha(d)]];
+        [g_enc setRenderPipelineState:g_blit_pipe[depth_of(d)][has_alpha(d)]];
         [g_enc setDepthStencilState:g_ds[0][0][8]];
         int l = dl < 0 ? 0 : dl, t = dt < 0 ? 0 : dt, r = dr > d->w ? d->w : dr, b = db > d->h ? d->h : db;
         if (l >= r || t >= b) return 1;
@@ -792,11 +1192,16 @@ static int m_blit(surf_t *d, int dl, int dt, int dr, int db, surf_t *s, int sl, 
         put(&o[3], &v[1], &v[1]), put(&o[4], &v[3], &v[3]), put(&o[5], &v[2], &v[2]);
         [g_enc setVertexBuffer:g_vb offset:0 atIndex:0];
         [g_enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:6];
+        if (d->primary) {                                /* a windowed game's present: the picture down to show */
+            grec_t *rp = (grec_t *)d->gpu;
+            if (rp && !rp->pending) start_download(rp);
+            commit(0);
+        }
     }
     return 1;
 }
 
-static const d3d_gpu_t g_metal = { "metal", m_triangle, m_line, m_clear, m_end_scene, m_sync };
+static const d3d_gpu_t g_metal = { "metal", m_triangle, m_line, m_clear, m_end_scene, m_sync, m_draw, m_changed, m_present };
 
 int hle_d3d_metal_enable(void) {
     @autoreleasepool {
@@ -812,15 +1217,17 @@ int hle_d3d_metal_enable(void) {
         g_vs = [lib newFunctionWithName:@"vs"], g_fs = [lib newFunctionWithName:@"fs"];
         g_fs_clear = [lib newFunctionWithName:@"fs_clear"];
         g_fs_blit = [lib newFunctionWithName:@"fs_blit"];
+        g_vs7 = [lib newFunctionWithName:@"vs7"], g_fs7 = [lib newFunctionWithName:@"fs7"];
+        g_samplers = [[NSMutableDictionary alloc] init];
         id<MTLFunction> pk = [lib newFunctionWithName:@"pack"], up = [lib newFunctionWithName:@"unpack"];
         g_pack = [g_dev newComputePipelineStateWithFunction:pk error:&err];
         g_unpack = [g_dev newComputePipelineStateWithFunction:up error:&err];
         [pk release], [up release], [lib release];
         if (!g_pack || !g_unpack) { fprintf(stderr, "[metal] the kernels failed\n"); return -1; }
-        for (int d = 0; d < 2; d++)
+        for (int d = 0; d < 3; d++)
             for (int c = 0; c < 2; c++)
                 for (int a = 0; a < 2; a++) g_clear_pipe[d][c][a] = make_pipe(g_fs_clear, d, 0, 0, 0, c, a);
-        for (int d = 0; d < 2; d++)
+        for (int d = 0; d < 3; d++)
             for (int a = 0; a < 2; a++) g_blit_pipe[d][a] = make_pipe(g_fs_blit, d, 0, 0, 0, 1, a);
         for (int e = 0; e < 2; e++)
             for (int w = 0; w < 2; w++)

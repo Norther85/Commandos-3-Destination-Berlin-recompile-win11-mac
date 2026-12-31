@@ -16,23 +16,29 @@ GAME = os.environ.get('COMM3_GAME') or os.path.join(os.path.dirname(HERE), 'game
 
 
 def walk(f, at, path, depth=0):
+    """Every file from the entry at `at` on. Gives back where the folder's list ended: a subfolder's
+    entries stand right behind its own, and the folder goes on after their end mark."""
     while depth < 16:
         f.seek(at)
         e = f.read(48)
         if len(e) < 48:
-            return
+            return at
         name, kind, size, off = struct.unpack('<36sIII', e)
         kind &= 0xFF
+        at += 48
         if kind == 0xFF:
-            return
+            return at
         name = name.split(b'\0')[0].decode('latin-1')
         if kind == 1:
-            yield from walk(f, off, path + name + '\\', depth + 1)
+            end = yield from walk(f, off, path + name + '\\', depth + 1)
+            at = max(at, end) if off == at else at
         elif kind == 0:
             yield path + name, off, size
+        elif depth == 0:                                  # the top has no end mark of its own
+            return at
         else:
-            raise SystemExit('entry of type %d at 0x%X' % (kind, at))
-        at += 48
+            raise SystemExit('entry of type %d at 0x%X' % (kind, at - 48))
+    return at
 
 
 def main():

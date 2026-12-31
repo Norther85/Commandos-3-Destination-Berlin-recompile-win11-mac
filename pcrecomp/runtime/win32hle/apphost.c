@@ -27,6 +27,7 @@
 #include <zlib.h>
 #include "apphost.h"
 #include "host.h"
+#include "pe_loader.h"
 
 int hle_cdrom_mount(char letter, const char *disc_dir);   /* cdrom.c */
 
@@ -235,7 +236,7 @@ static void test_shot(double at, const char *file) {
 
 /* --control FILE: a test drives the running game by adding lines to FILE:
  * "move X Y", "click X Y", "rclick X Y" (the right button), "drag X Y X Y ..." (the
- * left button held along the way; "hold X Y" and "drop X Y": its two ends), "wheel N"
+ * left button held along the way; "hold X Y" and "drop X Y": its two ends; "mhold" and "mdrop": the middle one's), "wheel N"
  * (notches, away from the user positive), "key KEY", "down KEY", "up KEY", "type TEXT", "shot FILE", "shown FILE" (the window as it is, scaled: a .bmp),
  * "quit". Those go straight to the game. "point X Y" is as if the desktop's pointer
  * were there, counted from the window's corner in its points, and "tap" the left
@@ -265,6 +266,8 @@ static void *control_thread(void *arg) {
             else if (sscanf(line, "move %d %d", &x, &y) == 2) test_mouse(0x0200, x, y);
             else if (sscanf(line, "hold %d %d", &x, &y) == 2) test_mouse(0x0200, x, y), sleep_ms(200), test_mouse(0x0201, x, y);
             else if (sscanf(line, "drop %d %d", &x, &y) == 2) test_mouse(0x0200, x, y), sleep_ms(60), test_mouse(0x0202, x, y);
+            else if (sscanf(line, "mhold %d %d", &x, &y) == 2) test_mouse(0x0200, x, y), sleep_ms(200), test_mouse(0x0207, x, y);
+            else if (sscanf(line, "mdrop %d %d", &x, &y) == 2) test_mouse(0x0200, x, y), sleep_ms(60), test_mouse(0x0208, x, y);
             else if (!strncmp(line, "drag ", 5)) test_drag(line + 5);
             else if (sscanf(line, "wheel %d", &x) == 1) { mach_enter(); hle_input_wheel(x * 120); mach_leave(); }
             else if (sscanf(line, "point %d %d", &x, &y) == 2) hle_screen_point(x, y);
@@ -379,12 +382,53 @@ static void crash_handlers(void) {
 
 /* The resolver: an import win32hle (or the port) answers, or a stub that
  * stops the run naming it when the game first calls it. Each is listed. */
+static uint32_t own_export(const char *name);
 static uint32_t resolve(const char *name) {
-    uint32_t va = hle_resolve(name);
+    uint32_t va = own_export(name);
+    if (!va) va = hle_resolve(name);
+    if (!va) va = hle_msvcrt_data(name);
     if (va) return va;
     g_unanswered++;
     fprintf(stderr, "[bind] not answered: %s\n", name);
     return g_lenient_bind ? hle_resolve_or_stub(name) : 0;
+}
+
+/* The game's own DLLs, lifted with it (apphost_game.modules). Mapped where
+ * tools/rebase.py has put them, before the exe, whose imports from them are
+ * then found here; started before it too, as Windows would. */
+static struct { pe_image img; uint32_t dir; } g_dll[8];
+static int g_ndll;
+static uint32_t own_export(const char *name) {
+    for (int i = 0; i < g_ndll; i++) {
+        uint32_t base = g_dll[i].img.base, d = g_dll[i].dir;
+        for (uint32_t k = 0; d && k < MEM32(d + 24); k++) {
+            if (strcmp((const char *)hle_ptr(base + MEM32(base + MEM32(d + 32) + 4 * k)), name)) continue;
+            uint32_t va = base + MEM32(base + MEM32(d + 28) + 4u * MEM16(base + MEM32(d + 36) + 2 * k));
+            if (!recomp_lookup(va)) fprintf(stderr, "[bind] %s at 0x%08X is not lifted\n", name, va);
+            return va;
+        }
+    }
+    return 0;
+}
+static int modules_map(const char *rebased) {
+    for (const char *const *m = apphost->modules; m && *m && g_ndll < 8; m++) {
+        char path[1200], guest[80];
+        pe_image img;
+        snprintf(path, sizeof path, "%s/%s", rebased, *m), snprintf(guest, sizeof guest, "C:\\%s", *m);
+        if (recomp_pe_map(path, &img) != 0) return 0;
+        hle_module_add(guest, img.base, img.resource_rva, img.resource_size, 0);
+        recomp_pe_bind(&img, resolve);                   /* the earlier ones' exports are there already */
+        uint32_t nt = img.base + MEM32(img.base + 0x3C), rva = MEM32(nt + 24 + 96);
+        g_dll[g_ndll].img = img, g_dll[g_ndll++].dir = rva ? img.base + rva : 0;
+    }
+    return 1;
+}
+static void modules_start(void) {
+    for (int i = 0; i < g_ndll; i++) {
+        uint32_t a[3] = { g_dll[i].img.base, 1, 1 };     /* DllMain(it, DLL_PROCESS_ATTACH, at the program's start) */
+        if (g_dll[i].img.entry != g_dll[i].img.base && !hle_call_guest(g_dll[i].img.entry, 3, a))
+            fprintf(stderr, "[apphost] %s did not start\n", apphost->modules[i]);
+    }
 }
 
 /* ------------------------------------------------------------------ main */
@@ -528,6 +572,7 @@ static void picture_chosen(int id) {
     }
 }
 static int picture_key(int scancode, int down) {         /* SDL's F9 and F10 */
+    if (apphost->game_keys) return 0;
     int id = scancode == 66 ? PIC_VIVID : scancode == 67 ? PIC_MENU : 0;
     if (id && down) picture_chosen(id);
     return id != 0;
@@ -540,6 +585,7 @@ static void picture_poll(void) {
     if (g_note_until && (int32_t)(hle_ticks_ms() - g_note_until) >= 0) g_note_until = 0, hle_screen_title(apphost->title);
 }
 static void picture_ready(void) {
+    if (apphost->game_keys) g_picture[0].hint = g_picture[1].hint = NULL;   /* no keys for these two */
     for (int i = 0; i < apphost->menu_n && i < 8; i++) g_picture[g_picture_n++] = apphost->menu[i];
 #ifdef __APPLE__
     hle_menubar("Picture", g_picture, g_picture_n, PIC_MENU, picture_checks);
@@ -584,12 +630,11 @@ static int bundle_defaults(const apphost_game *g, int argc, char **argv, const c
         int k = snprintf(g_bundle_data, sizeof g_bundle_data, "%s/Library/Application Support/%.*s", home,
                          (int)strlen(name + 1) - 4, name + 1);
         if (k > 0 && (size_t)k < sizeof g_bundle_data) {
-            mkdir(g_bundle_data, 0755);
+            const char *in = g_bundle_data;                  /* a test's own folder: the player's is not even made */
+            for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--data")) in = argv[i + 1];
+            mkdir(in, 0755);
             *data = g_bundle_data;
             if (!isatty(2) && getppid() == 1) {
-                const char *in = g_bundle_data;
-                for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--data")) in = argv[i + 1];
-                mkdir(in, 0755);
                 snprintf(p, sizeof p, "%s/%s.log", in, g->id ? g->id : "game");
                 if (freopen(p, "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
             }
@@ -748,7 +793,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
 
     fprintf(stderr, "[apphost] %s: C: %s%s%s%s%s\n", g->title, apphost_game_dir, cd ? ", D: " : "", cd ? apphost_cd_dir : "",
             data ? ", writes to " : "", data ? g_data_dir : "");
-    if (recomp_host_boot_with(image, resolve) != 0) {
+    if (!modules_map(rebased) || recomp_host_boot_with(image, resolve) != 0) {
         fprintf(stderr, "[apphost] cannot map %s (run tools/rebase.py; --rebased names its folder)\n", image);
         return 66;
     }
@@ -759,6 +804,8 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     if (strict && g_unanswered) return 1;
 
     window_as_left(scale, look, &fullscreen);      /* with no window too: a port's own settings are in it */
+    hle_screen_game_keys = g->game_keys;
+    hle_screen_tested = g_control[0] != 0;
     if (hle_screen_open(g->title, fullscreen, headless) != 0) return 69;
     if (!headless) hle_screen_key_hook = picture_key, hle_screen_poll_hook = picture_poll;   /* a port's own, set in its setup, come instead */
     if (g->setup) g->setup(argc, argv);
@@ -769,6 +816,7 @@ int apphost_main(const apphost_game *g, int argc, char **argv) {
     if (g_nev) pthread_create(&t, NULL, events_thread, NULL), pthread_detach(t);
     if (g_control[0]) pthread_create(&t, NULL, control_thread, NULL), pthread_detach(t);
     fprintf(stderr, "[apphost] entering 0x%08X\n", recomp_host_entry());
+    modules_start();
     uint32_t code = recomp_host_run();
     fprintf(stderr, "[apphost] the game's entry returned %u\n", code);
     hle_exit((int)code);
